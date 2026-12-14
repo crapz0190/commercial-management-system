@@ -1,5 +1,5 @@
 -- ============================================================================
--- SISTEMA DE GESTIÓN COMERCIAL POLIRUBRO (MVP v1.0)
+-- SISTEMA DE GESTIÓN COMERCIAL POLIRUBRO (MVP v1.1)
 -- Motor: PostgreSQL 15+
 -- Archivo: database/schema.sql
 -- ============================================================================
@@ -84,7 +84,7 @@ CREATE TABLE detalle_promociones (
 );
 
 -- ----------------------------------------------------------------------------
--- 3. COMPRAS FISCALES (Facturas A, B, C) Y AJUSTES DE STOCK
+-- 3. COMPRAS FISCALES (Facturas A, B, C), AUDITORÍA DE PRECIOS Y AJUSTES DE STOCK
 -- ----------------------------------------------------------------------------
 CREATE TABLE compras (
     id SERIAL PRIMARY KEY,
@@ -98,6 +98,9 @@ CREATE TABLE compras (
     percepciones_iva_iibb NUMERIC(12,2) NOT NULL DEFAULT 0.00,
     impuestos_internos NUMERIC(12,2) NOT NULL DEFAULT 0.00,
     total_factura NUMERIC(12,2) NOT NULL CHECK (total_factura >= 0),
+    estado VARCHAR(15) NOT NULL DEFAULT 'activa' CHECK (estado IN ('activa', 'anulada')),
+    anulada_por INT REFERENCES usuarios(id),
+    motivo_anulacion VARCHAR(250),
     creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -108,6 +111,20 @@ CREATE TABLE detalle_compras (
     cantidad NUMERIC(12,3) NOT NULL CHECK (cantidad > 0),
     costo_unitario_facturado NUMERIC(12,2) NOT NULL CHECK (costo_unitario_facturado >= 0),
     costo_real_calculado NUMERIC(12,2) NOT NULL CHECK (costo_real_calculado >= 0)
+);
+
+-- Caja negra de auditoría y reversión de precios ante errores de carga o aumentos masivos
+CREATE TABLE historial_precios (
+    id SERIAL PRIMARY KEY,
+    producto_id INT NOT NULL REFERENCES productos(id),
+    usuario_id INT NOT NULL REFERENCES usuarios(id),
+    compra_id INT REFERENCES compras(id), -- NULL si fue ajuste manual o masivo por rubro/proveedor
+    costo_anterior NUMERIC(12,2) NOT NULL,
+    costo_nuevo NUMERIC(12,2) NOT NULL,
+    precio_minorista_anterior NUMERIC(12,2) NOT NULL,
+    precio_minorista_nuevo NUMERIC(12,2) NOT NULL,
+    motivo VARCHAR(100) NOT NULL, -- Ej: 'Compra #45', 'Anulación Compra #45', 'Ajuste manual'
+    fecha_cambio TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE ajustes_stock (
@@ -258,6 +275,8 @@ CREATE INDEX idx_productos_codigo_barras ON productos(codigo_barras);
 CREATE INDEX idx_productos_plu ON productos(plu_balanza);
 CREATE INDEX idx_promociones_activas ON promociones(activa, fecha_inicio, fecha_fin);
 CREATE INDEX idx_detalle_promociones_producto ON detalle_promociones(producto_id);
+CREATE INDEX idx_compras_estado ON compras(estado);
+CREATE INDEX idx_historial_precios_producto ON historial_precios(producto_id, fecha_cambio DESC);
 CREATE INDEX idx_ventas_fecha ON ventas(fecha_hora);
 CREATE INDEX idx_detalle_ventas_producto ON detalle_ventas(producto_id);
 CREATE INDEX idx_pagos_venta_medio ON pagos_venta(medio_pago);
