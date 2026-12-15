@@ -1,0 +1,22 @@
+# Entornos virtuales de Python
+venv/
+.venv/
+env/
+
+# Archivos compilados de Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Variables de entorno y credenciales reales
+.env
+
+# Respaldos locales de base de datos y logs
+*.sql.gz
+*.dump
+*.log
+
+# Archivos del sistema / editores
+.vscode/
+.idea/
+.DS_Store

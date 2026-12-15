@@ -1,19 +1,17 @@
 -- ============================================================================
--- DATOS DE PRUEBA SINTÉTICOS (SEEDS) — POLIRUBRO MVP v1.1
+-- DATOS DE PRUEBA SINTÉTICOS (SEEDS) — POLIRUBRO MVP v1.2
 -- Archivo: database/seeds/datos_prueba.sql
 -- Nota: Datos 100% ficticios para validación funcional y portafolio público.
 -- ============================================================================
 
 BEGIN;
 
--- 1. Usuarios (3 Dueños admin + 3 Empleados cajero)
-INSERT INTO usuarios (nombre, username, password_hash, rol) VALUES
-    ('Socio Administrador 1', 'admin1', 'hash_demo_admin1', 'admin'),
-    ('Socio Administrador 2', 'admin2', 'hash_demo_admin2', 'admin'),
-    ('Socio Administrador 3', 'admin3', 'hash_demo_admin3', 'admin'),
-    ('Operador Caja 1',       'caja1',  'hash_demo_caja1',  'cajero'),
-    ('Operador Caja 2',       'caja2',  'hash_demo_caja2',  'cajero'),
-    ('Operador Caja 3',       'caja3',  'hash_demo_caja3',  'cajero');
+-- 1. Usuarios (1 Admin raíz que da de alta a los Cajeros + acceso por email)
+INSERT INTO usuarios (nombre, username, email, password_hash, rol, creado_por, email_verificado) VALUES
+    ('Administrador Principal', 'admin', 'admin@polirubro-demo.com', 'hash_demo_admin', 'admin',  NULL, TRUE),
+    ('Operador Caja 1',         'caja1', 'caja1@polirubro-demo.com', 'hash_demo_caja1', 'cajero', 1,    TRUE),
+    ('Operador Caja 2',         'caja2', 'caja2@polirubro-demo.com', 'hash_demo_caja2', 'cajero', 1,    TRUE),
+    ('Operador Caja 3',         'caja3', 'caja3@polirubro-demo.com', 'hash_demo_caja3', 'cajero', 1,    TRUE);
 
 -- 2. Categorías (Rubros)
 INSERT INTO categorias (nombre, margen_default_pct) VALUES
@@ -121,9 +119,16 @@ INSERT INTO movimientos_caja (turno_caja_id, usuario_id, tipo_movimiento, catego
     (1, 1, 'gasto_operativo', 'Energia_Frio', 'Pago parcial factura luz cámaras y 18 heladeras', 'transferencia', 185000.00),
     (1, 1, 'gasto_operativo', 'Insumos',      'Rollos de bolsas camiseta y papel film carnicería', 'efectivo',       18500.00);
 
--- 11. Auditoría de Precios (Tabla historial_precios v1.1)
+-- 11. Auditoría de Precios (Tabla historial_precios v1.1+)
 INSERT INTO historial_precios (producto_id, usuario_id, compra_id, costo_anterior, costo_nuevo, precio_minorista_anterior, precio_minorista_nuevo, motivo) VALUES
     (1, 1, 1, 11800.00, 12668.92, 19000.00, 20450.00, 'Compra #1 - Desposte Media Res'),
     (4, 1, 2,  1320.00,  1450.00,  2050.00,  2250.00, 'Compra #2 - Distribuidora Bebidas Sur');
+
+-- 12. Solicitud de clave pendiente de aprobación y log de auditoría (v1.2)
+INSERT INTO solicitudes_seguridad (usuario_id, tipo, estado) VALUES
+    (3, 'recuperacion_password', 'pendiente_aprobacion'); -- Operador Caja 2 pidió blanqueo de clave
+
+INSERT INTO logs_auditoria (usuario_id, terminal_id, accion, tabla_afectada, registro_id, detalle_json, ip_origen) VALUES
+    (1, 'PC-1', 'ALTA_CAJERO', 'usuarios', 2, '{"username": "caja1", "rol": "cajero"}', '192.168.1.10');
 
 COMMIT;

@@ -1,5 +1,5 @@
 -- ============================================================================
--- SISTEMA DE GESTIÓN COMERCIAL POLIRUBRO (MVP v1.1)
+-- SISTEMA DE GESTIÓN COMERCIAL POLIRUBRO (MVP v1.2)
 -- Motor: PostgreSQL 15+
 -- Archivo: database/schema.sql
 -- ============================================================================
@@ -7,16 +7,35 @@
 BEGIN;
 
 -- ----------------------------------------------------------------------------
--- 1. SEGURIDAD Y OPERADORES (3 Dueños + 3 Empleados en 3 Terminales)
+-- 1. SEGURIDAD, OPERADORES Y RECUPERACIÓN CON APROBACIÓN ADMIN
 -- ----------------------------------------------------------------------------
 CREATE TABLE usuarios (
     id SERIAL PRIMARY KEY,
     nombre VARCHAR(100) NOT NULL,
     username VARCHAR(50) UNIQUE NOT NULL,
-    password_hash VARCHAR(255) NOT NULL,
+    email VARCHAR(150) UNIQUE NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,      -- Hash Argon2id / Bcrypt
     rol VARCHAR(20) NOT NULL CHECK (rol IN ('admin', 'cajero')),
-    activo BOOLEAN NOT NULL DEFAULT TRUE,
+    creado_por INT REFERENCES usuarios(id),   -- NULL en el admin raíz; ID del admin en cajeros
+    email_verificado BOOLEAN NOT NULL DEFAULT FALSE,
+    activo BOOLEAN NOT NULL DEFAULT TRUE,     -- Baja lógica (Soft Delete), nunca DELETE físico
+    ultimo_acceso TIMESTAMPTZ,
     creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE solicitudes_seguridad (
+    id SERIAL PRIMARY KEY,
+    usuario_id INT NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+    tipo VARCHAR(30) NOT NULL CHECK (tipo IN ('verificacion_email', 'recuperacion_password')),
+    estado VARCHAR(25) NOT NULL DEFAULT 'pendiente_aprobacion' CHECK (
+        estado IN ('pendiente_aprobacion', 'aprobada', 'rechazada', 'completada', 'expirada')
+    ),
+    aprobado_por INT REFERENCES usuarios(id), -- NULL hasta que un admin autorice la solicitud
+    token_hash VARCHAR(255) UNIQUE,           -- NULL mientras esté pendiente; se genera recién al aprobar
+    expira_en TIMESTAMPTZ,
+    motivo_rechazo VARCHAR(200),
+    creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    resuelto_en TIMESTAMPTZ
 );
 
 -- ----------------------------------------------------------------------------
@@ -39,7 +58,7 @@ CREATE TABLE proveedores (
 CREATE TABLE productos (
     id SERIAL PRIMARY KEY,
     codigo_barras VARCHAR(50) UNIQUE,        -- EAN-13 o código interno corto (ej. INT-001)
-    plu_balanza VARCHAR(10) UNIQUE,          -- Código PLU para carnicería/verduleria/fiambres
+    plu_balanza VARCHAR(10) UNIQUE,          -- Código PLU para carnicería/verdulería/fiambres
     nombre VARCHAR(150) NOT NULL,
     categoria_id INT NOT NULL REFERENCES categorias(id),
     proveedor_id INT REFERENCES proveedores(id),
@@ -269,8 +288,25 @@ CREATE TABLE movimientos_caja (
 );
 
 -- ----------------------------------------------------------------------------
--- 7. ÍNDICES PARA VELOCIDAD EN MOSTRADOR Y CONSULTAS ANALÍTICAS (BI)
+-- 7. AUDITORÍA INMUTABLE DE OPERACIONES CRÍTICAS (Seguridad Interna)
 -- ----------------------------------------------------------------------------
+CREATE TABLE logs_auditoria (
+    id SERIAL PRIMARY KEY,
+    usuario_id INT REFERENCES usuarios(id),
+    terminal_id VARCHAR(15),
+    accion VARCHAR(50) NOT NULL,        -- Ej: 'ANULAR_VENTA', 'APROBAR_CLAVE', 'BAJA_CAJERO', 'AJUSTE_STOCK'
+    tabla_afectada VARCHAR(50) NOT NULL,
+    registro_id INT,
+    detalle_json JSONB,
+    ip_origen VARCHAR(45),
+    fecha_hora TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- ----------------------------------------------------------------------------
+-- 8. ÍNDICES PARA VELOCIDAD EN MOSTRADOR Y CONSULTAS ANALÍTICAS (BI)
+-- ----------------------------------------------------------------------------
+CREATE INDEX idx_usuarios_email ON usuarios(email);
+CREATE INDEX idx_solicitudes_pendientes ON solicitudes_seguridad(estado) WHERE estado = 'pendiente_aprobacion';
 CREATE INDEX idx_productos_codigo_barras ON productos(codigo_barras);
 CREATE INDEX idx_productos_plu ON productos(plu_balanza);
 CREATE INDEX idx_promociones_activas ON promociones(activa, fecha_inicio, fecha_fin);
@@ -281,5 +317,6 @@ CREATE INDEX idx_ventas_fecha ON ventas(fecha_hora);
 CREATE INDEX idx_detalle_ventas_producto ON detalle_ventas(producto_id);
 CREATE INDEX idx_pagos_venta_medio ON pagos_venta(medio_pago);
 CREATE INDEX idx_mov_cuenta_cliente ON movimientos_cuenta_cliente(cliente_id, fecha_hora);
+CREATE INDEX idx_auditoria_fecha ON logs_auditoria(fecha_hora DESC);
 
 COMMIT;
