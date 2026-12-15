@@ -1,0 +1,52 @@
+# Registro de Cambios (Changelog) — Sistema de Gestión Comercial Polirubro
+
+Todos los cambios relevantes en la arquitectura, base de datos, lógica de negocio y analítica de este proyecto se documentan en este archivo siguiendo el formato [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).
+
+---
+
+## \[v1.2\] - 2026-12-15
+
+### Agregado
+
+* **Flujo de seguridad con doble validación (`solicitudes_seguridad`):** Gestión de verificación de correo electrónico y solicitudes de recuperación de contraseña que requieren aprobación explícita de un administrador antes de generar tokens con expiración.
+* **Auditoría forense (`logs_auditoria`):** Registro inmutable de acciones críticas (`ANULAR_VENTA`, `APROBAR_CLAVE`, `BAJA_CAJERO`, `AJUSTE_STOCK`, `SOBRESCRITURA_PRECIO`) con soporte `JSONB` para detalle flexible e IP de origen.
+* **Optimización de índices:** Creación de índice parcial (`idx_solicitudes_pendientes`) para consultas instantáneas de aprobaciones en espera e índice descendente (`idx_auditoria_fecha`) para lectura rápida de eventos recientes.
+* **Datos sintéticos v1.2 (`database/seeds/datos_prueba.sql`):** Actualización de usuarios con trazabilidad de alta, solicitud pendiente de ejemplo y evento inicial de auditoría.
+
+### Modificado
+
+* **Tabla `usuarios`:** Incorporación de `email` único obligatorio, `creado_por` (auto-referencia al administrador que dio de alta el perfil), `email_verificado` y `ultimo_acceso`, manteniendo baja lógica (`activo = FALSE`) para preservar integridad referencial.
+
+### Próximo paso
+
+* Ejecutar `schema.sql`, `datos_prueba.sql` y `views_analiticas.sql` en PostgreSQL 15+ (entorno Debian) para validar los cálculos de las 4 vistas BI.
+* Sincronizar `docs/03_arquitectura_datos_er.md` reflejando las 22 tablas del modelo v1.2.
+
+---
+
+## \[v1.1\] - 2026-12-14
+
+### Agregado
+
+* **Caja negra de precios (`historial_precios`):** Registro histórico de variaciones de costo y precio minorista/mayorista por factura, ajuste manual o actualización masiva por rubro/proveedor para permitir reversiones seguras ante errores de carga.
+* **Vistas analíticas BI (`database/views_analiticas.sql`):**
+  * `vw_resumen_financiero_diario`: Cálculo de facturación, costo histórico, ganancia bruta, comisiones bancarias de Posnet y ganancia neta operativa.
+  * `vw_top_50_productos`: Ranking por volumen/kilos vendidos, margen generado y alertas de reposición (`stock_actual <= stock_minimo`).
+  * `vw_cuentas_por_cobrar`: Estado consolidado de deuda y crédito disponible por cliente.
+  * `vw_balance_ingresos_vs_egresos`: Flujo neto mensual cruzando ventas, compras activas y gastos operativos (incluyendo mantenimiento/energía de equipos de frío).
+
+### Modificado
+
+* **Tabla `compras`:** Incorporación de control de estado (`activa`, `anulada`), `anulada_por` y `motivo_anulacion` para revertir facturas mal cargadas sin eliminar registros históricos.
+
+---
+
+## \[v1.0\] - 2026-12-13
+
+### Agregado
+
+* **Documentación funcional y ágil:**
+  * `docs/01_minuta_relevamiento_mvp.md`: Relevamiento operativo (3 terminales concurrentes, 6 operadores, balanza PLU, Posnet único, 23 equipos de frío) y definición de reglas de negocio (`RN-01` a `RN-07`).
+  * `docs/02_historias_usuario_backlog.md`: Product Backlog dividido en 4 Sprints (`HU-01` a `HU-12`).
+  * `docs/03_arquitectura_datos_er.md`: Modelo Entidad-Relación normalizado en Tercera Forma Normal (3FN).
+* **Esquema base (`database/schema.sql`):** Estructura inicial para catálogo multi-formato (`EAN-13`, internos, `PLU`), promociones desacopladas exclusivas para efectivo/transferencia, compras fiscales (`A`, `B`, `C`, `X`), desposte de carnicería con absorción automática de merma, cuenta corriente y arqueo de caja multi-terminal.
