@@ -1,5 +1,5 @@
 -- ============================================================================
--- DATOS DE PRUEBA SINTÉTICOS (SEEDS) — POLIRUBRO MVP v1.2
+-- DATOS DE PRUEBA SINTÉTICOS (SEEDS) — POLIRUBRO MVP v1.3
 -- Archivo: database/seeds/datos_prueba.sql
 -- Nota: Datos 100% ficticios para validación funcional y portafolio público.
 -- ============================================================================
@@ -28,24 +28,25 @@ INSERT INTO proveedores (razon_social, cuit, telefono) VALUES
     ('Distribuidora Bebidas Sur',   '30-72222222-8', '280-4000002'),
     ('Mayorista Almacén Central',   '30-73333333-7', '280-4000003');
 
--- 4. Productos (EAN-13, Códigos internos y PLU de Balanza)
+-- 4. Productos (EAN-13, Códigos internos, PLU de Balanza y elegibilidad de descuento por medio de pago)
 INSERT INTO productos (
     codigo_barras, plu_balanza, nombre, categoria_id, proveedor_id, tipo_unidad,
-    costo_unitario_actual, alicuota_iva, margen_objetivo_pct, precio_minorista, precio_mayorista, stock_actual, stock_minimo
+    costo_unitario_actual, alicuota_iva, margen_objetivo_pct, precio_minorista, precio_mayorista,
+    stock_actual, stock_minimo, aplica_descuento_medio_pago
 ) VALUES
     -- Carnicería (PLU Balanza, IVA 10.5%)
-    (NULL, '0101', 'Nalga sin Tapa (kg)',         1, 1, 'kg',     12668.92, 10.50, 38.00, 20450.00, 19500.00, 22.000, 5.000),
-    (NULL, '0102', 'Asado de Novillo (kg)',       1, 1, 'kg',     12668.92, 10.50, 28.00, 17600.00, 16800.00, 36.000, 8.000),
-    (NULL, '0103', 'Carne Picada Especial (kg)',  1, 1, 'kg',     12668.92, 10.50, -5.00, 12100.00, 11800.00, 46.000, 10.000),
+    (NULL, '0101', 'Nalga sin Tapa (kg)',         1, 1, 'kg',     12668.92, 10.50, 38.00, 20450.00, 19500.00, 22.000, 5.000, TRUE),
+    (NULL, '0102', 'Asado de Novillo (kg)',       1, 1, 'kg',     12668.92, 10.50, 28.00, 17600.00, 16800.00, 36.000, 8.000, TRUE),
+    (NULL, '0103', 'Carne Picada Especial (kg)',  1, 1, 'kg',     12668.92, 10.50, -5.00, 12100.00, 11800.00, 46.000, 10.000, FALSE), -- Excluido de dto por margen negativo
     -- Bebidas (EAN-13, IVA 21%)
-    ('7790001000011', NULL, 'Cerveza Rubia Lata 473ml',   2, 2, 'unidad', 1450.00, 21.00, 35.00, 2250.00, 1950.00, 120.000, 24.000),
-    ('7790001000028', NULL, 'Gaseosa Cola 2.25L',         2, 2, 'unidad', 2100.00, 21.00, 30.00, 3000.00, 2700.00, 48.000,  12.000),
+    ('7790001000011', NULL, 'Cerveza Rubia Lata 473ml',   2, 2, 'unidad', 1450.00, 21.00, 35.00, 2250.00, 1950.00, 120.000, 24.000, TRUE),
+    ('7790001000028', NULL, 'Gaseosa Cola 2.25L',         2, 2, 'unidad', 2100.00, 21.00, 30.00, 3000.00, 2700.00, 48.000,  12.000, TRUE),
     -- Almacén y Golosinas (EAN-13 e Internos)
-    ('7790002000018', NULL, 'Papas Fritas Clásicas 75g',  3, 3, 'unidad', 1150.00, 21.00, 40.00, 2000.00, 1750.00, 30.000,  10.000),
-    ('INT-001',       NULL, 'Caramelos Surtidos Sueltos', 6, 3, 'kg',     4800.00, 21.00, 50.00, 9600.00, 8500.00, 3.500,   2.000),
-    ('INT-002',       NULL, 'Alfajor Triple Chocolate',   6, 3, 'unidad',  750.00, 21.00, 40.00, 1250.00, 1100.00, 8.000,   12.000); -- En alerta de stock mínimo
+    ('7790002000018', NULL, 'Papas Fritas Clásicas 75g',  3, 3, 'unidad', 1150.00, 21.00, 40.00, 2000.00, 1750.00, 30.000,  10.000, TRUE),
+    ('INT-001',       NULL, 'Caramelos Surtidos Sueltos', 6, 3, 'kg',     4800.00, 21.00, 50.00, 9600.00, 8500.00, 3.500,   2.000,  TRUE),
+    ('INT-002',       NULL, 'Alfajor Triple Chocolate',   6, 3, 'unidad',  750.00, 21.00, 40.00, 1250.00, 1100.00, 8.000,   12.000, TRUE); -- En alerta de stock mínimo
 
--- 5. Promociones Flexibles (Solo Efectivo / Transferencia)
+-- 5. Promociones Flexibles (Efectivo / Transferencia / Débito)
 INSERT INTO promociones (nombre, tipo_promo, precio_promocional_total, solo_efectivo_transferencia) VALUES
     ('Promo 3x Cerveza Lata 473ml', 'cantidad_mismo_producto', 5700.00, TRUE),
     ('Promo 2x Papas Fritas 75g',   'cantidad_mismo_producto', 3000.00, TRUE);
@@ -78,36 +79,36 @@ INSERT INTO turnos_caja (terminal_id, usuario_id, monto_inicial_efectivo, estado
     ('PC-1', 1, 50000.00, 'abierta'),
     ('PC-2', 4, 30000.00, 'abierta');
 
--- 9. Ventas Simuladas (Mostrador, Promo Efectivo, Posnet Débito y Fiado)
--- Venta 1 (PC-1): Promo 3x Cervezas + 2kg Asado pagado en Efectivo
+-- 9. Ventas Simuladas (Mostrador, Promo + Efectivo 15%, Débito 10% y Fiado 0%)
+-- Venta 1 (PC-1): Promo 3x Cervezas ($5700, gana promo sobre -15%) + 2kg Asado ($35200 - 15% = $29920)
 INSERT INTO ventas (turno_caja_id, usuario_id, cliente_id, tipo_precio, total_venta) VALUES
-    (1, 1, NULL, 'minorista', 40900.00);
+    (1, 1, NULL, 'minorista', 35620.00);
 INSERT INTO detalle_ventas (venta_id, producto_id, promocion_id, cantidad, precio_unitario_aplicado, costo_historico, subtotal) VALUES
     (1, 4, 1,    3.000,  1900.00,  1450.00,  5700.00),
-    (1, 2, NULL, 2.000, 17600.00, 12668.92, 35200.00);
-INSERT INTO pagos_venta (venta_id, medio_pago, monto) VALUES
-    (1, 'efectivo', 40900.00);
+    (1, 2, NULL, 2.000, 14960.00, 12668.92, 29920.00);
+INSERT INTO pagos_venta (venta_id, medio_pago, monto, descuento_aplicado) VALUES
+    (1, 'efectivo', 35620.00, 5280.00);
 UPDATE productos SET stock_actual = stock_actual - 3 WHERE id = 4;
 UPDATE productos SET stock_actual = stock_actual - 2 WHERE id = 2;
 
--- Venta 2 (PC-2): 1kg Nalga + 1 Gaseosa pagado con Débito (Posnet único, sin promo)
+-- Venta 2 (PC-2): 1kg Nalga ($20450) + 1 Gaseosa ($3000) pagado con Débito (-10% = -$2345)
 INSERT INTO ventas (turno_caja_id, usuario_id, cliente_id, tipo_precio, total_venta) VALUES
-    (2, 4, NULL, 'minorista', 23450.00);
+    (2, 4, NULL, 'minorista', 21105.00);
 INSERT INTO detalle_ventas (venta_id, producto_id, promocion_id, cantidad, precio_unitario_aplicado, costo_historico, subtotal) VALUES
-    (2, 1, NULL, 1.000, 20450.00, 12668.92, 20450.00),
-    (2, 5, NULL, 1.000,  3000.00,  2100.00,  3000.00);
-INSERT INTO pagos_venta (venta_id, medio_pago, monto, referencia_posnet) VALUES
-    (2, 'debito', 23450.00, 'LOTE-014-CUPON-882');
+    (2, 1, NULL, 1.000, 18405.00, 12668.92, 18405.00),
+    (2, 5, NULL, 1.000,  2700.00,  2100.00,  2700.00);
+INSERT INTO pagos_venta (venta_id, medio_pago, monto, descuento_aplicado, referencia_posnet) VALUES
+    (2, 'debito', 21105.00, 2345.00, 'LOTE-014-CUPON-882');
 UPDATE productos SET stock_actual = stock_actual - 1 WHERE id = 1;
 UPDATE productos SET stock_actual = stock_actual - 1 WHERE id = 5;
 
--- Venta 3 (PC-1): Venta fiada a Carlos Gómez (Cuenta Corriente)
+-- Venta 3 (PC-1): Venta fiada a Carlos Gómez (Cuenta Corriente, sin descuento por medio de pago)
 INSERT INTO ventas (turno_caja_id, usuario_id, cliente_id, tipo_precio, total_venta) VALUES
     (1, 1, 1, 'minorista', 12100.00);
 INSERT INTO detalle_ventas (venta_id, producto_id, promocion_id, cantidad, precio_unitario_aplicado, costo_historico, subtotal) VALUES
     (3, 3, NULL, 1.000, 12100.00, 12668.92, 12100.00);
-INSERT INTO pagos_venta (venta_id, medio_pago, monto) VALUES
-    (3, 'cuenta_corriente', 12100.00);
+INSERT INTO pagos_venta (venta_id, medio_pago, monto, descuento_aplicado) VALUES
+    (3, 'cuenta_corriente', 12100.00, 0.00);
 UPDATE productos SET stock_actual = stock_actual - 1 WHERE id = 3;
 UPDATE clientes SET saldo_actual = saldo_actual + 12100.00 WHERE id = 1;
 

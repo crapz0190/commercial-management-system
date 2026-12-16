@@ -1,5 +1,5 @@
 -- ============================================================================
--- SISTEMA DE GESTIÓN COMERCIAL POLIRUBRO (MVP v1.2)
+-- SISTEMA DE GESTIÓN COMERCIAL POLIRUBRO (MVP v1.3)
 -- Motor: PostgreSQL 15+
 -- Archivo: database/schema.sql
 -- ============================================================================
@@ -70,6 +70,7 @@ CREATE TABLE productos (
     precio_mayorista NUMERIC(12,2) CHECK (precio_mayorista >= 0),
     stock_actual NUMERIC(12,3) NOT NULL DEFAULT 0.000 CHECK (stock_actual >= 0), -- Blindaje RN-02
     stock_minimo NUMERIC(12,3) NOT NULL DEFAULT 0.000 CHECK (stock_minimo >= 0),
+    aplica_descuento_medio_pago BOOLEAN NOT NULL DEFAULT TRUE, -- Permite excluir artículos sin margen (ej. cigarrillos)
     activo BOOLEAN NOT NULL DEFAULT TRUE,
     actualizado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -83,7 +84,7 @@ CREATE TABLE promociones (
     ),
     precio_promocional_total NUMERIC(12,2) CHECK (precio_promocional_total > 0),
     descuento_porcentaje NUMERIC(5,2) CHECK (descuento_porcentaje > 0 AND descuento_porcentaje <= 100),
-    solo_efectivo_transferencia BOOLEAN NOT NULL DEFAULT TRUE, -- Regla RN-03
+    solo_efectivo_transferencia BOOLEAN NOT NULL DEFAULT TRUE, -- Regla RN-03 (medios habilitados en config_medios_pago)
     fecha_inicio TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     fecha_fin TIMESTAMPTZ,                        -- NULL = vigente hasta nuevo aviso
     activa BOOLEAN NOT NULL DEFAULT TRUE,
@@ -189,20 +190,21 @@ CREATE TABLE config_medios_pago (
     medio_pago VARCHAR(20) PRIMARY KEY,
     descripcion VARCHAR(60) NOT NULL,
     comision_bancaria_pct NUMERIC(5,2) NOT NULL DEFAULT 0.00 CHECK (comision_bancaria_pct >= 0),
+    porcentaje_descuento NUMERIC(5,2) NOT NULL DEFAULT 0.00 CHECK (porcentaje_descuento >= 0 AND porcentaje_descuento <= 100),
     dias_acreditacion INT NOT NULL DEFAULT 0 CHECK (dias_acreditacion >= 0),
     permite_promociones BOOLEAN NOT NULL DEFAULT FALSE,
     activo BOOLEAN NOT NULL DEFAULT TRUE
 );
 
 -- Carga inicial de reglas financieras del comercio (Débito 0.8%+IVA=0.97%, Crédito 1.8%+IVA=2.18%)
-INSERT INTO config_medios_pago (medio_pago, descripcion, comision_bancaria_pct, dias_acreditacion, permite_promociones) VALUES
-    ('efectivo',         'Efectivo en Caja',           0.00, 0,  TRUE),
-    ('transferencia',    'Transferencia Bancaria/CVU', 0.00, 0,  TRUE),
-    ('debito',           'Tarjeta de Débito (Posnet)', 0.97, 1,  FALSE),
-    ('credito_1_cuota',  'Tarjeta Crédito 1 Cuota',    2.18, 10, FALSE),
-    ('qr',               'Pago QR (Posnet)',           0.97, 0,  FALSE),
-    ('cuenta_corriente', 'Fiado / Cuenta Corriente',   0.00, 0,  FALSE),
-    ('saldo_a_favor',    'Uso de Saldo a Favor',       0.00, 0,  FALSE);
+INSERT INTO config_medios_pago (medio_pago, descripcion, comision_bancaria_pct, porcentaje_descuento, dias_acreditacion, permite_promociones) VALUES
+    ('efectivo',         'Efectivo en Caja',           0.00, 15.00, 0,  TRUE),
+    ('transferencia',    'Transferencia Bancaria/CVU', 0.00, 10.00, 0,  TRUE),
+    ('debito',           'Tarjeta de Débito (Posnet)', 0.97, 10.00, 1,  TRUE),
+    ('credito_1_cuota',  'Tarjeta Crédito 1 Cuota',    2.18,  0.00, 10, FALSE),
+    ('qr',               'Pago QR (Posnet)',           0.97,  0.00, 0,  FALSE),
+    ('cuenta_corriente', 'Fiado / Cuenta Corriente',   0.00,  0.00, 0,  FALSE),
+    ('saldo_a_favor',    'Uso de Saldo a Favor',       0.00,  0.00, 0,  FALSE);
 
 CREATE TABLE clientes (
     id SERIAL PRIMARY KEY,
@@ -257,6 +259,7 @@ CREATE TABLE pagos_venta (
     venta_id INT NOT NULL REFERENCES ventas(id) ON DELETE CASCADE,
     medio_pago VARCHAR(20) NOT NULL REFERENCES config_medios_pago(medio_pago),
     monto NUMERIC(12,2) NOT NULL CHECK (monto > 0),
+    descuento_aplicado NUMERIC(12,2) NOT NULL DEFAULT 0.00 CHECK (descuento_aplicado >= 0),
     referencia_posnet VARCHAR(50) -- Lote/Cupón para cruzar el Posnet único al cierre del día
 );
 
