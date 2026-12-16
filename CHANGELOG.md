@@ -13,6 +13,11 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 * **Trazabilidad financiera en pagos (`pagos_venta`):** Incorporación de `descuento_aplicado` para registrar el ahorro exacto otorgado en cada línea de pago y soportar cierres de caja con pagos mixtos proporcionales.
 * **Configuración base del backend (`app/config.py` y `.env.example`):** Inicialización del paquete `app/` con validación de variables de entorno mediante `pydantic-settings` (`ROUNDING_MULTIPLE=50`, credenciales de PostgreSQL y parámetros `JWT`).
 * **Datos sintéticos v1.3 (`database/seeds/datos_prueba.sql`):** Actualización de productos y ventas simuladas incorporando exclusión de descuento en carne picada y aplicación real de descuentos en efectivo (15%) y débito (10%).
+* **Módulo de configuración centralizada (`app/config.py` y `app/__init__.py`):** Implementación de gestión de entorno basada en `pydantic-settings` siguiendo los estándares de producción de FastAPI y la metodología *Twelve-Factor App*:
+  * **Tipado fuerte y validación temprana (*Fail-Fast*):** Conversión y verificación automática de variables de entorno (`DB_PORT`, `ROUNDING_MULTIPLE=50`, `JWT_EXPIRE_MINUTES`) al iniciar la aplicación.
+  * **Protección de credenciales (`SecretStr`):** Enmascaramiento automático de `DB_PASSWORD` y `JWT_SECRET_KEY` para evitar filtraciones accidentales en logs o trazas de error.
+  * **Blindaje de entorno (`@model_validator` y `@lru_cache`):** Bloqueo de arranque en producción (`APP_ENV=production`) si permanece configurada la clave JWT por defecto, e instanciación cacheada para optimizar rendimiento e inyección de dependencias en pruebas.
+
 
 ### Modificado
 
