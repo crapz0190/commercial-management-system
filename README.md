@@ -1,4 +1,4 @@
-# Sistema de Gestión Comercial Polirubro (MVP v1.2)
+# Sistema de Gestión Comercial Polirubro (MVP v1.3)
 
 Backend y arquitectura de datos para la gestión integral de un comercio polirubro (almacén, bebidas, carnicería con desposte, verdulería, fiambres y cuenta corriente), diseñado para operar en red local con múltiples cajas concurrentes, despliegue web seguro y analítica de negocio (BI).
 
@@ -8,7 +8,7 @@ Backend y arquitectura de datos para la gestión integral de un comercio polirub
 * **Infraestructura:** GNU/Linux (Debian 13)
 
 ## Arquitectura y Estructura del Proyecto
-* `database/schema.sql`: Esquema relacional completo (`v1.2`) con integridad referencial, desposte autocalculado y trazabilidad de precios.
+* `database/schema.sql`: Esquema relacional completo (`v1.3`) con integridad referencial, desposte autocalculado y trazabilidad de precios.
 * `database/seeds/datos_prueba.sql`: Set de datos sintéticos para validación funcional y simulación operativa.
 * `database/views_analiticas.sql`: Vistas SQL para tablero diario (rentabilidad neta post-comisiones, Top 50 productos, cuentas por cobrar y flujos de caja).
 * `app/`: Código fuente de la API REST en FastAPI (seguridad, control de roles y catálogo multi-formato).
