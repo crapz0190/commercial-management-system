@@ -1,6 +1,6 @@
 # Sistema de Gestión Comercial Polirubro (MVP v1.2)
 
-Backend y arquitectura de datos para la gestión integral de un comercio polirubro (almacén, bebidas, carnicería con desposte, verdulería, fiambres y cuenta corriente), diseñado para operar en red local con múltiples cajas concurrentes, despliegue web seguro y analítica de negocio (BI)[cite: 5].
+Backend y arquitectura de datos para la gestión integral de un comercio polirubro (almacén, bebidas, carnicería con desposte, verdulería, fiambres y cuenta corriente), diseñado para operar en red local con múltiples cajas concurrentes, despliegue web seguro y analítica de negocio (BI).
 
 ## Stack Tecnológico
 * **Base de Datos:** PostgreSQL 15+ (22 tablas relacionales, vistas analíticas BI y auditoría inmutable)

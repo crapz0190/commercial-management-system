@@ -4,23 +4,40 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 
 ---
 
+## \[v1.3\] - 2026-12-15
+
+### Agregado
+
+* **Descuentos porcentuales por medio de pago (`config_medios_pago`):** Incorporación de `porcentaje_descuento` (configurado inicialmente con 15% en efectivo y 10% en transferencia y débito) y habilitación de promociones para pagos con tarjeta de débito (`permite_promociones = TRUE`).
+* **Protección de margen por artículo (`productos`):** Incorporación de la bandera booleana `aplica_descuento_medio_pago` (`DEFAULT TRUE`) para excluir productos de margen reducido o negativo (cigarrillos, cargas virtuales o cortes en oferta puntual) de los descuentos generales por medio de pago.
+* **Trazabilidad financiera en pagos (`pagos_venta`):** Incorporación de `descuento_aplicado` para registrar el ahorro exacto otorgado en cada línea de pago y soportar cierres de caja con pagos mixtos proporcionales.
+* **Configuración base del backend (`app/config.py` y `.env.example`):** Inicialización del paquete `app/` con validación de variables de entorno mediante `pydantic-settings` (`ROUNDING_MULTIPLE=50`, credenciales de PostgreSQL y parámetros `JWT`).
+* **Datos sintéticos v1.3 (`database/seeds/datos_prueba.sql`):** Actualización de productos y ventas simuladas incorporando exclusión de descuento en carne picada y aplicación real de descuentos en efectivo (15%) y débito (10%).
+
+### Modificado
+
+* **Regla de cálculo comercial en mostrador:** Definición del criterio de mayor beneficio automático para el cliente ($\min(\text{Precio Góndola con \% medio de pago}, \text{Precio Combo})$) sin acumulación de descuentos sobre promociones fijas.
+* **Propiedad de esquema en PostgreSQL (`gestion_comercial_db`):** Reconstrucción limpia del esquema `public` bajo la propiedad directa del usuario de aplicación (`crapz`).
+
+### Próximo paso
+
+* Implementar el módulo de conexión a base de datos en Python (`app/database.py`) utilizando `psycopg` y `settings.database_url`.
+* Sincronizar `docs/03_arquitectura_datos_er.md` documentando las columnas incorporadas en `v1.3`.
+
+---
+
 ## \[v1.2\] - 2026-12-15
 
 ### Agregado
 
-* **Flujo de seguridad con doble validación (`solicitudes_seguridad`):** Gestión de verificación de correo electrónico y solicitudes de recuperación de contraseña que requieren aprobación explícita de un administrador antes de generar tokens con expiración.
-* **Auditoría forense (`logs_auditoria`):** Registro inmutable de acciones críticas (`ANULAR_VENTA`, `APROBAR_CLAVE`, `BAJA_CAJERO`, `AJUSTE_STOCK`, `SOBRESCRITURA_PRECIO`) con soporte `JSONB` para detalle flexible e IP de origen.
-* **Optimización de índices:** Creación de índice parcial (`idx_solicitudes_pendientes`) para consultas instantáneas de aprobaciones en espera e índice descendente (`idx_auditoria_fecha`) para lectura rápida de eventos recientes.
-* **Datos sintéticos v1.2 (`database/seeds/datos_prueba.sql`):** Actualización de usuarios con trazabilidad de alta, solicitud pendiente de ejemplo y evento inicial de auditoría.
+* **Flujo de seguridad con doble validación (`solicitudes_seguridad`):** Gestión de verificación de correo electrónico y solicitudes de recuperación de contraseña que requieren aprobación explícita de un administrador antes de generar tokens con expiración[cite: 9].
+* **Auditoría forense (`logs_auditoria`):** Registro inmutable de acciones críticas (`ANULAR_VENTA`, `APROBAR_CLAVE`, `BAJA_CAJERO`, `AJUSTE_STOCK`, `SOBRESCRITURA_PRECIO`) con soporte `JSONB` para detalle flexible e IP de origen[cite: 9].
+* **Optimización de índices:** Creación de índice parcial (`idx_solicitudes_pendientes`) para consultas instantáneas de aprobaciones en espera e índice descendente (`idx_auditoria_fecha`) para lectura rápida de eventos recientes[cite: 9].
+* **Datos sintéticos v1.2 (`database/seeds/datos_prueba.sql`):** Actualización de usuarios con trazabilidad de alta, solicitud pendiente de ejemplo y evento inicial de auditoría[cite: 9].
 
 ### Modificado
 
-* **Tabla `usuarios`:** Incorporación de `email` único obligatorio, `creado_por` (auto-referencia al administrador que dio de alta el perfil), `email_verificado` y `ultimo_acceso`, manteniendo baja lógica (`activo = FALSE`) para preservar integridad referencial.
-
-### Próximo paso
-
-* Ejecutar `schema.sql`, `datos_prueba.sql` y `views_analiticas.sql` en PostgreSQL 15+ (entorno Debian) para validar los cálculos de las 4 vistas BI.
-* Sincronizar `docs/03_arquitectura_datos_er.md` reflejando las 22 tablas del modelo v1.2.
+* **Tabla `usuarios`:** Incorporación de `email` único obligatorio, `creado_por` (auto-referencia al administrador que dio de alta el perfil), `email_verificado` y `ultimo_acceso`, manteniendo baja lógica (`activo = FALSE`) para preservar integridad referencial[cite: 9].
 
 ---
 
@@ -28,16 +45,16 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 
 ### Agregado
 
-* **Caja negra de precios (`historial_precios`):** Registro histórico de variaciones de costo y precio minorista/mayorista por factura, ajuste manual o actualización masiva por rubro/proveedor para permitir reversiones seguras ante errores de carga.
+* **Caja negra de precios (`historial_precios`):** Registro histórico de variaciones de costo y precio minorista/mayorista por factura, ajuste manual o actualización masiva por rubro/proveedor para permitir reversiones seguras ante errores de carga[cite: 9].
 * **Vistas analíticas BI (`database/views_analiticas.sql`):**
-  * `vw_resumen_financiero_diario`: Cálculo de facturación, costo histórico, ganancia bruta, comisiones bancarias de Posnet y ganancia neta operativa.
-  * `vw_top_50_productos`: Ranking por volumen/kilos vendidos, margen generado y alertas de reposición (`stock_actual <= stock_minimo`).
-  * `vw_cuentas_por_cobrar`: Estado consolidado de deuda y crédito disponible por cliente.
-  * `vw_balance_ingresos_vs_egresos`: Flujo neto mensual cruzando ventas, compras activas y gastos operativos (incluyendo mantenimiento/energía de equipos de frío).
+  * `vw_resumen_financiero_diario`: Cálculo de facturación, costo histórico, ganancia bruta, comisiones bancarias de Posnet y ganancia neta operativa[cite: 9].
+  * `vw_top_50_productos`: Ranking por volumen/kilos vendidos, margen generado y alertas de reposición (`stock_actual <= stock_minimo`)[cite: 9].
+  * `vw_cuentas_por_cobrar`: Estado consolidado de deuda y crédito disponible por cliente[cite: 9].
+  * `vw_balance_ingresos_vs_egresos`: Flujo neto mensual cruzando ventas, compras activas y gastos operativos (incluyendo mantenimiento/energía de equipos de frío)[cite: 9].
 
 ### Modificado
 
-* **Tabla `compras`:** Incorporación de control de estado (`activa`, `anulada`), `anulada_por` y `motivo_anulacion` para revertir facturas mal cargadas sin eliminar registros históricos.
+* **Tabla `compras`:** Incorporación de control de estado (`activa`, `anulada`), `anulada_por` y `motivo_anulacion` para revertir facturas mal cargadas sin eliminar registros históricos[cite: 9].
 
 ---
 
@@ -46,7 +63,7 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 ### Agregado
 
 * **Documentación funcional y ágil:**
-  * `docs/01_minuta_relevamiento_mvp.md`: Relevamiento operativo (3 terminales concurrentes, 6 operadores, balanza PLU, Posnet único, 23 equipos de frío) y definición de reglas de negocio (`RN-01` a `RN-07`).
-  * `docs/02_historias_usuario_backlog.md`: Product Backlog dividido en 4 Sprints (`HU-01` a `HU-12`).
-  * `docs/03_arquitectura_datos_er.md`: Modelo Entidad-Relación normalizado en Tercera Forma Normal (3FN).
-* **Esquema base (`database/schema.sql`):** Estructura inicial para catálogo multi-formato (`EAN-13`, internos, `PLU`), promociones desacopladas exclusivas para efectivo/transferencia, compras fiscales (`A`, `B`, `C`, `X`), desposte de carnicería con absorción automática de merma, cuenta corriente y arqueo de caja multi-terminal.
+  * `docs/01_minuta_relevamiento_mvp.md`: Relevamiento operativo (3 terminales concurrentes, 6 operadores, balanza PLU, Posnet único, 23 equipos de frío) y definición de reglas de negocio (`RN-01` a `RN-07`)[cite: 9].
+  * `docs/02_historias_usuario_backlog.md`: Product Backlog dividido en 4 Sprints (`HU-01` a `HU-12`)[cite: 9].
+  * `docs/03_arquitectura_datos_er.md`: Modelo Entidad-Relación normalizado en Tercera Forma Normal (3FN)[cite: 9].
+* **Esquema base (`database/schema.sql`):** Estructura inicial para catálogo multi-formato (`EAN-13`, internos, `PLU`), promociones desacopladas exclusivas para efectivo/transferencia, compras fiscales (`A`, `B`, `C`, `X`), desposte de carnicería con absorción automática de merma, cuenta corriente y arqueo de caja multi-terminal[cite: 9].
