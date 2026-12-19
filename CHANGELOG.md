@@ -4,7 +4,7 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 
 ---
 
-## [Unreleased]
+## [v1.4] - 2026-12-19
 
 ### Agregado
 
@@ -12,12 +12,21 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
   * **Pool compartido (`ConnectionPool`):** Configurado con `min_size=2`, `max_size=10` y `row_factory=dict_row` para reutilizar conexiones entre las 3 terminales concurrentes (PC-1, PC-2, PC-3) sin abrir y cerrar sockets en cada petición HTTP.
   * **Transacciones seguras y automáticas (`get_db_cursor`):** Implementación mediante `@contextmanager` (tipado con `Generator[psycopg.Cursor, None, None]` según las convenciones estrictas de Pylance) y el bloque nativo `with conn.transaction():` para garantizar `COMMIT` automático ante éxito o `ROLLBACK` ante cualquier excepción.
   * **Control explícito de ciclo de vida (`open_pool` / `close_pool`):** Inicialización diferida (`open=False`) para conectar la apertura y el cierre ordenado del pool al *lifespan* de FastAPI.
+* **Módulo de autenticación y seguridad en 4 capas (Seguridad v1.2):** Refactorización de la lógica de autenticación siguiendo el patrón de separación de responsabilidades (`core`, `schemas`, `services`, `routers`):
+  * **`app/core/security.py`:** Hashing y verificación de contraseñas con **Argon2id** (`pwdlib[argon2]`), *hashing* SHA-256 para tokens de recuperación, generación y decodificación de tokens **JWT** (`PyJWT` usando `SecretStr.get_secret_value()` de `app/config.py`) y utilidad centralizada `registrar_auditoria`.
+  * **`app/schemas/auth.py`:** Modelos Pydantic de validación de entrada (`LoginRequest`, `CajeroCreateRequest`, `EstadoUsuarioRequest`, `SolicitudRecuperacionRequest`, `ResolverSolicitudRequest` y `RestablecerClaveRequest`) con validación de correo (`EmailStr` / `email-validator`).
+  * **`app/services/auth_service.py`:** Capa de negocio y consultas SQL para autenticación dual (username o email), soporte de cambio de vista (`admin` / `cajero`), alta de operadores, baja lógica (`activo = FALSE`), y flujo completo de recuperación de clave supervisada en 4 pasos con bloqueo transaccional (`FOR UPDATE`) y registro en `logs_auditoria`.
+  * **`app/routers/auth.py`:** Endpoints HTTP finos bajo el prefijo `/auth` y dependencias modernas de FastAPI (`Annotated[..., Depends(...)]`) para `get_current_user` y `require_admin`.
+* **Punto de entrada de la API (`app/main.py`):** Configuración principal de FastAPI con *lifespan* asíncrono (`open_pool` / `close_pool`), registro del router `/auth` y endpoint de verificación `GET /health` validando conectividad en tiempo real contra `gestion_comercial_db`.
+
+### Modificado
+
+* **Versión del backend (`app/main.py`):** Actualización de los metadatos de OpenAPI/Swagger UI y verificación de endpoints interactivos en `/docs` con autorización Bearer JWT.
 
 ### Próximo paso
 
-* Implementar el módulo de autenticación y seguridad (`app/auth.py` — Seguridad v1.2).
-* Implementar el punto de entrada de FastAPI (`app/main.py`) conectando el *lifespan* del pool de conexiones, el endpoint `/health` y el router de autenticación.
 * Sincronizar `docs/03_arquitectura_datos_er.md` documentando las columnas incorporadas en `v1.3`.
+* Iniciar el módulo de **Catálogo y Productos** (`schemas/`, `services/` y `routers/` para gestión de stock, códigos `EAN-13`/`PLU` e historial de precios).
 
 ---
 
