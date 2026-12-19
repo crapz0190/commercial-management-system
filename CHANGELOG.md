@@ -4,6 +4,23 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 
 ---
 
+## [Unreleased]
+
+### Agregado
+
+* **Capa de acceso a datos con pool de conexiones (`app/database.py`):** Implementación del administrador de conexiones a PostgreSQL usando `psycopg` (v3) y `psycopg_pool`:
+  * **Pool compartido (`ConnectionPool`):** Configurado con `min_size=2`, `max_size=10` y `row_factory=dict_row` para reutilizar conexiones entre las 3 terminales concurrentes (PC-1, PC-2, PC-3) sin abrir y cerrar sockets en cada petición HTTP.
+  * **Transacciones seguras y automáticas (`get_db_cursor`):** Implementación mediante `@contextmanager` (tipado con `Generator[psycopg.Cursor, None, None]` según las convenciones estrictas de Pylance) y el bloque nativo `with conn.transaction():` para garantizar `COMMIT` automático ante éxito o `ROLLBACK` ante cualquier excepción.
+  * **Control explícito de ciclo de vida (`open_pool` / `close_pool`):** Inicialización diferida (`open=False`) para conectar la apertura y el cierre ordenado del pool al *lifespan* de FastAPI.
+
+### Próximo paso
+
+* Implementar el módulo de autenticación y seguridad (`app/auth.py` — Seguridad v1.2).
+* Implementar el punto de entrada de FastAPI (`app/main.py`) conectando el *lifespan* del pool de conexiones, el endpoint `/health` y el router de autenticación.
+* Sincronizar `docs/03_arquitectura_datos_er.md` documentando las columnas incorporadas en `v1.3`.
+
+---
+
 ## \[v1.3\] - 2026-12-15
 
 ### Agregado
