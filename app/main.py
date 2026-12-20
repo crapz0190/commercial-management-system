@@ -8,6 +8,7 @@ from app.routers.auth import router as auth_router
 from app.routers import productos
 from app.routers import ventas
 from app.routers import compras
+from app.routers import caja_bi
 
 
 @asynccontextmanager
@@ -29,6 +30,7 @@ app.include_router(auth_router)
 app.include_router(productos.router)
 app.include_router(ventas.router)
 app.include_router(compras.router)
+app.include_router(caja_bi.router)
 
 
 @app.get("/health", tags=["Sistema"])
