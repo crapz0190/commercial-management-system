@@ -3,6 +3,25 @@
 Todos los cambios relevantes en la arquitectura, base de datos, lógica de negocio y analítica de este proyecto se documentan en este archivo siguiendo el formato [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).
 
 ---
+## [v1.5] - 2026-12-20
+
+### Agregado
+
+* **Módulo de Catálogo Multi-formato y Parseo de Balanza (`schemas/`, `services/`, `routers/`):**
+  * **`app/schemas/productos.py`:** Contratos Pydantic v2 (`ProductoCreate`, `ProductoUpdate`, `ProductoResponse`, `LecturaEscaneoResponse`) con uso estricto de `Decimal` para precios/pesos y `@model_validator` exigiendo al menos un identificador (`codigo_barras` o `plu_balanza`) y alícuota de IVA válida (`0.00`, `10.50`, `21.00`).
+  * **`app/services/productos_service.py`:** Lógica de búsqueda por `EAN-13`, código interno (`INT-xxx`) o `PLU`, parser de etiquetas de balanza (`20` para peso en gramos / `21` para importe) y registro automático en `historial_precios` al modificar costo o precio minorista.
+  * **`app/routers/productos.py`:** Endpoints `GET /productos/escanear/{codigo}`, `GET /productos`, `POST /productos` y `PATCH /productos/{producto_id}` protegidos con las dependencias de `app/routers/auth.py` (`get_current_user` y `require_admin`) mediante `Annotated`.
+
+### Modificado
+
+* **`app/main.py`:** Registro del router `/productos` en la instancia principal de FastAPI.
+
+### Próximo paso
+
+* Sincronizar `docs/03_arquitectura_datos_er.md` con las columnas incorporadas en `v1.3`.
+* Iniciar el módulo de **Ventas, Promociones y Descuentos por Medio de Pago** (`v1.3`) o **Compras y Desposte**.
+
+---
 
 ## [v1.4] - 2026-12-19
 
