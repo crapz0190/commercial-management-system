@@ -1,8 +1,8 @@
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
-from pydantic import BaseModel, ConfigDict, Field
 
+from pydantic import BaseModel, ConfigDict, Field
 
 TerminalID = Literal["PC-1", "PC-2", "PC-3"]
 

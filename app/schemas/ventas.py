@@ -1,8 +1,8 @@
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 TipoPrecio = Literal["minorista", "mayorista"]
 
@@ -13,9 +13,19 @@ class ItemVentaInput(BaseModel):
 
 
 class PagoVentaInput(BaseModel):
-    medio_pago: str = Field(..., min_length=2, max_length=20, examples=["efectivo", "debito", "transferencia"])
+    medio_pago: str = Field(
+        ...,
+        min_length=2,
+        max_length=20,
+        examples=["efectivo", "debito", "transferencia"],
+    )
     monto: Decimal = Field(..., gt=0)
     referencia_posnet: str | None = Field(default=None, max_length=50)
+
+    @field_validator("medio_pago")
+    @classmethod
+    def normalizar_medio_pago(cls, v: str) -> str:
+        return v.strip().lower()
 
 
 class VentaCreate(BaseModel):
@@ -26,10 +36,14 @@ class VentaCreate(BaseModel):
     pagos: list[PagoVentaInput] = Field(..., min_length=1)
 
     @model_validator(mode="after")
-    def validar_fiado(self) -> "VentaCreate":
-        usa_cuenta_corriente = any(p.medio_pago == "cuenta_corriente" for p in self.pagos)
-        if usa_cuenta_corriente and not self.cliente_id:
-            raise ValueError("Debe especificar un cliente_id para registrar pagos en cuenta_corriente.")
+    def validar_cuenta_cliente(self) -> "VentaCreate":
+        usa_cuenta = any(
+            p.medio_pago in ("cuenta_corriente", "saldo_a_favor") for p in self.pagos
+        )
+        if usa_cuenta and not self.cliente_id:
+            raise ValueError(
+                "Debe especificar cliente_id para pagos con cuenta_corriente o saldo_a_favor."
+            )
         return self
 
 
