@@ -1,12 +1,33 @@
+import hashlib
+import json
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 import psycopg
 
-from app.core.exceptions import AppError, BusinessRuleError, NotFoundError
+from app.core.exceptions import (
+    AppError,
+    BusinessRuleError,
+    ConflictError,
+    NotFoundError,
+)
 from app.core.security import registrar_auditoria
 from app.database import get_db_cursor
-from app.schemas.ventas import ItemVentaInput, PagoVentaInput, VentaCreate
+from app.schemas.ventas import (
+    ItemVentaInput,
+    PagoVentaInput,
+    VentaCreate,
+    VentaResponse,
+)
+
+
+def _hash_payload_venta(datos: VentaCreate) -> str:
+    canonico = json.dumps(
+        datos.model_dump(mode="json"),
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonico.encode("utf-8")).hexdigest()
 
 
 def _q2(valor: Decimal) -> Decimal:
@@ -112,10 +133,50 @@ def registrar_venta(
     datos: VentaCreate,
     usuario_id: int,
     ip_origen: str | None = None,
-) -> dict[str, Any]:
+    idempotency_key: str | None = None,
+) -> tuple[dict[str, Any], bool]:
     items_agrupados = _agrupar_items(datos.items)
 
     with get_db_cursor() as cur:
+        # 0. Idempotencia opcional por (clave, usuario_id, endpoint)
+        if idempotency_key is not None:
+            req_hash = _hash_payload_venta(datos)
+            cur.execute(
+                """
+                INSERT INTO idempotency_keys (clave, usuario_id, endpoint, request_hash)
+                VALUES (%s, %s, 'POST /ventas', %s)
+                ON CONFLICT (clave, usuario_id, endpoint) DO NOTHING
+                RETURNING clave;
+                """,
+                (idempotency_key, usuario_id, req_hash),
+            )
+            if cur.fetchone() is None:
+                cur.execute(
+                    """
+                    SELECT request_hash, response_json
+                    FROM idempotency_keys
+                    WHERE clave = %s AND usuario_id = %s AND endpoint = 'POST /ventas';
+                    """,
+                    (idempotency_key, usuario_id),
+                )
+                existente = cur.fetchone()
+                if existente is None:
+                    raise ConflictError(
+                        "No se pudo verificar la clave de idempotencia. Reintenta.",
+                        code="IDEMPOTENCY_KEY_STATE_ERROR",
+                    )
+                if existente["request_hash"] != req_hash:
+                    raise ConflictError(
+                        "La Idempotency-Key ya fue usada con una venta diferente.",
+                        code="IDEMPOTENCY_KEY_PAYLOAD_MISMATCH",
+                    )
+                if existente["response_json"] is None:
+                    raise ConflictError(
+                        "La solicitud con esta Idempotency-Key sigue en proceso.",
+                        code="IDEMPOTENCY_KEY_IN_PROGRESS",
+                    )
+                return dict(existente["response_json"]), True
+
         # 1. Validar turno abierto
         cur.execute(
             "SELECT id, terminal_id, estado FROM turnos_caja WHERE id = %s;",
@@ -452,8 +513,19 @@ def registrar_venta(
             {k: v for k, v in ln.items() if k not in ("costo_historico", "aplica_mp")}
             for ln in lineas
         ]
-        return {
+        resultado: dict[str, Any] = {
             **venta_row,
             "descuento_total_aplicado": descuento_total,
             "items": items_resp,
         }
+        if idempotency_key is not None:
+            respuesta_json = VentaResponse.model_validate(resultado).model_dump_json()
+            cur.execute(
+                """
+                UPDATE idempotency_keys
+                SET venta_id = %s, response_json = %s::jsonb
+                WHERE clave = %s AND usuario_id = %s AND endpoint = 'POST /ventas';
+                """,
+                (venta_id, respuesta_json, idempotency_key, usuario_id),
+            )
+        return resultado, False

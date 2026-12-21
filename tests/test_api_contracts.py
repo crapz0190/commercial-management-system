@@ -63,3 +63,29 @@ def test_login_invalido_devuelve_422_rfc9457_sanitizado() -> None:
     assert body["trace_id"] == resp.headers["x-request-id"]
     assert isinstance(body["errors"], list)
     assert len(body["errors"]) >= 1
+
+
+def test_venta_idempotency_key_invalida_devuelve_400() -> None:
+    from app.core.dependencies import get_current_user
+
+    app.dependency_overrides[get_current_user] = lambda: {
+        "id": 1,
+        "rol": "cajero",
+        "modo_vista": "cajero",
+    }
+    try:
+        resp = client.post(
+            "/ventas",
+            headers={"Idempotency-Key": "corta"},
+            json={
+                "turno_caja_id": 1,
+                "items": [{"producto_id": 1, "cantidad": 1}],
+                "pagos": [{"medio_pago": "efectivo", "monto": 100}],
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert resp.status_code == 400
+    assert resp.headers["content-type"].startswith("application/problem+json")
+    assert resp.json()["code"] == "INVALID_IDEMPOTENCY_KEY"

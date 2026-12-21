@@ -135,3 +135,26 @@ def test_vistas_analiticas_bi_responden(
             sql.SQL("SELECT * FROM {} LIMIT 5;").format(sql.Identifier(vista))
         )
         assert isinstance(cur.fetchall(), list)
+
+
+def test_idempotency_keys_pk_compuesta(
+    db_ctx: tuple[psycopg.Connection[dict[str, Any]], int, int],
+) -> None:
+    conn, user_id, _ = db_ctx
+    req_hash = "a" * 64
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO idempotency_keys (clave, usuario_id, endpoint, request_hash)
+            VALUES ('venta-test-0001', %s, 'POST /ventas', %s);
+            """,
+            (user_id, req_hash),
+        )
+        with pytest.raises(pg_errors.UniqueViolation), conn.transaction():
+            cur.execute(
+                """
+                INSERT INTO idempotency_keys (clave, usuario_id, endpoint, request_hash)
+                VALUES ('venta-test-0001', %s, 'POST /ventas', %s);
+                """,
+                (user_id, req_hash),
+            )

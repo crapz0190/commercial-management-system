@@ -53,7 +53,7 @@
 * **Historia:** **Como** Dueño, **quiero** registrar el peso bruto comprado de medias reses y el peso limpio obtenido por corte tras el desposte, **para** que el sistema absorba la merma (hueso/grasa) y calcule el precio por kilo y por pieza según el margen de cada corte.
 * **Criterios de Aceptación:**
   * Calcula automáticamente `Merma (kg) = Peso Factura - Total Kilos Limpios` y `Costo Real / kg Limpio = Costo Total Lote / Total Kilos Limpios`.
-  * Aplica la fórmula de margen sobre venta `Costo Real / (1 - % Margen)` diferenciando cortes premium, intermedios y económicos/picada, más redondeo comercial.
+  * Aplica la fórmula de **margen sobre venta** `(Costo Real / (1 - m)) * (1 + IVA)` con resguardo estricto `-100 < m < 100` (unificada tanto en desposte como en compras generales), diferenciando cortes premium, intermedios y económicos/picada, más redondeo comercial.
   * Suma los kilos obtenidos al `stock_actual` de cada corte de carnicería.
 
 ---
@@ -66,14 +66,15 @@
 * **Criterios de Aceptación:**
   * El backend decodifica el string de la balanza extrayendo el `PLU` y el peso exacto en kilogramos.
   * Si `stock_actual < cantidad_solicitada`, el sistema **bloquea la venta** y exige registrar primero el ingreso de stock.
-  * Usa transacciones SQL atómicas (`COMMIT`/`ROLLBACK`) con bloqueo de fila para evitar condiciones de carrera si dos cajas venden el último producto al mismo tiempo.
+  * Usa transacciones SQL atómicas (`COMMIT`/`ROLLBACK`) con bloqueo `ORDER BY id ASC FOR UPDATE` para evitar deadlocks y condiciones de carrera entre las 3 cajas.
+  * Soporta header opcional `Idempotency-Key` (`X-Idempotent-Replay: true`) para evitar ventas duplicadas ante reintentos de red.
   * Guarda el `costo_historico` en `detalle_ventas` al momento de cobrar.
 
 ### HU-08: Validación de Medios de Pago, Pagos Mixtos y Regla de Promociones
 * **Historia:** **Como** Cajero, **quiero** cobrar una venta combinando medios de pago (ej. Efectivo + Transferencia) y que el sistema valide si corresponde aplicar precios promocionales, **para** evitar errores de cobro en el mostrador.
 * **Criterios de Aceptación:**
-  * Si la venta contiene ítems en promoción (ej. 3 cervezas), el sistema valida que el 100% del pago sea en `Efectivo` o `Transferencia`.
-  * Si el cliente paga total o parcialmente con `Débito`, `Crédito (1 cuota)` o `QR` (vía Posnet único), el sistema recalcula automáticamente esos ítems a `precio_minorista` normal sin recargos adicionales.
+  * **Reglas v1.3:** Las promociones aplican pagando con `Efectivo`, `Transferencia` o `Débito` (descuentos de `15%` / `10%` / `10%` sobre ítems elegibles sin promoción). En pagos mixtos, el descuento se prorratea sobre las líneas elegibles.
+  * Si el cliente abona con `Crédito (1 cuota)` o `QR`, los ítems en promoción se recalculan a precio de lista unitario.
 
 ### HU-09: Gestión de Cuenta Corriente (Fiados y Saldos a Favor)
 * **Historia:** **Como** Cajero o Dueño, **quiero** asociar un cliente de confianza a una venta para registrar un saldo pendiente de pago (fiado/vuelto faltante) o un saldo a favor por devolución, **para** eliminar el cuaderno manual y llevar historial por persona.
