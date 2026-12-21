@@ -1,19 +1,75 @@
+import logging
+import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from uuid import uuid4
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.config import settings
+from app.core.exception_handlers import register_exception_handlers, request_id_ctx
 from app.database import close_pool, get_db_cursor, open_pool
-from app.routers.auth import router as auth_router
-from app.routers import productos
-from app.routers import ventas
-from app.routers import compras
-from app.routers import caja_bi
+from app.routers import auth, caja_bi, compras, productos, ventas
+
+_SAFE_TRACE_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+class _TraceIdFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.trace_id = request_id_ctx.get()
+        return True
+
+
+def _configurar_logging() -> None:
+    app_logger = logging.getLogger("app")
+    if app_logger.handlers:
+        return
+    handler = logging.StreamHandler()
+    handler.setFormatter(
+        logging.Formatter(
+            "%(asctime)s | %(levelname)s | trace_id=%(trace_id)s | %(name)s | %(message)s"
+        )
+    )
+    handler.addFilter(_TraceIdFilter())
+    app_logger.addHandler(handler)
+    app_logger.setLevel(logging.INFO)
+    app_logger.propagate = False
+
+
+class RequestIdMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        raw_headers = dict(scope.get("headers", []))
+        raw_id = raw_headers.get(b"x-request-id", b"").decode("latin-1").strip()
+        trace_id = raw_id if _SAFE_TRACE_ID.match(raw_id) else str(uuid4())
+        scope.setdefault("state", {})["trace_id"] = trace_id
+        token = request_id_ctx.set(trace_id)
+
+        async def send_with_request_id(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["X-Request-ID"] = trace_id
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_request_id)
+        finally:
+            request_id_ctx.reset(token)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     """Abre el pool de conexiones al iniciar la API y lo cierra al apagarla."""
+    _configurar_logging()
     open_pool()
     yield
     close_pool()
@@ -21,22 +77,45 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
 app = FastAPI(
     title="API Sistema de Gestión Comercial Polirubro",
-    description="Backend multi-terminal para almacén, carnicería con desposte, promociones y analítica BI.",
-    version="1.3.0",
+    description="Backend multi-terminal para almacén, carnicería, promociones y analítica BI.",
+    version="1.5.0",
     lifespan=lifespan,
 )
 
-app.include_router(auth_router)
+register_exception_handlers(app)
+app.add_middleware(RequestIdMiddleware)
+if settings.cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+app.include_router(auth.router)
 app.include_router(productos.router)
 app.include_router(ventas.router)
 app.include_router(compras.router)
 app.include_router(caja_bi.router)
 
 
-@app.get("/health", tags=["Sistema"])
-def verificar_salud():
-    """Verifica que la API y el pool de conexiones con PostgreSQL estén activos."""
+@app.get("/health/live", tags=["Sistema"])
+def verificar_liveness():
+    """Probe liviano: confirma que el proceso FastAPI está vivo sin tocar la DB."""
+    return {"status": "alive"}
+
+
+@app.get("/health/ready", tags=["Sistema"])
+def verificar_readiness():
+    """Probe de disponibilidad: valida conectividad real con PostgreSQL vía pool."""
     with get_db_cursor() as cur:
         cur.execute("SELECT current_database() AS db, NOW() AS hora_servidor;")
         estado = cur.fetchone()
-    return {"status": "online", "database": estado}
+    return {"status": "ready", "database": estado}
+
+
+@app.get("/health", tags=["Sistema"], deprecated=True)
+def verificar_salud():
+    """Alias legacy de /health/ready."""
+    return verificar_readiness()

@@ -1,6 +1,14 @@
 from functools import lru_cache
-from pydantic import SecretStr, model_validator
+from typing import Literal
+
+from psycopg.conninfo import make_conninfo
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+AppEnv = Literal["development", "staging", "production"]
+JwtAlgorithm = Literal["HS256", "HS384", "HS512"]
+
+_DEFAULT_DEV_JWT_SECRET = "dev_secret_key_cambiar_en_produccion_2026"  # noqa: S105
 
 
 class Settings(BaseSettings):
@@ -9,11 +17,21 @@ class Settings(BaseSettings):
     db_name: str = "gestion_comercial_db"
     db_user: str = "postgres"
     db_password: SecretStr = SecretStr("")
-    app_env: str = "development"
-    rounding_multiple: int = 50
-    jwt_secret_key: SecretStr = SecretStr("dev_secret_key_cambiar_en_produccion_2026")
-    jwt_algorithm: str = "HS256"
-    jwt_expire_minutes: int = 30
+    db_pool_min_size: int = Field(default=2, ge=1)
+    db_pool_max_size: int = Field(default=10, ge=1)
+    db_pool_timeout: float = Field(default=10.0, gt=0)
+    db_connect_timeout: int = Field(default=5, ge=1)
+    db_lock_timeout_ms: int = Field(default=5000, ge=100)
+    db_statement_timeout_ms: int = Field(default=15000, ge=1000)
+
+    app_env: AppEnv = "development"
+    rounding_multiple: int = Field(default=50, ge=1)
+    balanza_importe_en_centavos: bool = False
+    cors_origins: list[str] = Field(default_factory=list)
+
+    jwt_secret_key: SecretStr = SecretStr(_DEFAULT_DEV_JWT_SECRET)
+    jwt_algorithm: JwtAlgorithm = "HS256"
+    jwt_expire_minutes: int = Field(default=30, ge=5, le=480)
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -22,20 +40,31 @@ class Settings(BaseSettings):
     )
 
     @model_validator(mode="after")
-    def validar_seguridad_produccion(self) -> "Settings":
-        if (
-            self.app_env == "production"
-            and self.jwt_secret_key.get_secret_value() == "dev_secret_key_cambiar_en_produccion_2026"
-        ):
-            raise ValueError("JWT_SECRET_KEY no puede usar el valor por defecto en producción.")
+    def validar_configuracion(self) -> "Settings":
+        if self.db_pool_max_size < self.db_pool_min_size:
+            raise ValueError("DB_POOL_MAX_SIZE debe ser mayor o igual que DB_POOL_MIN_SIZE.")
+        if self.app_env in ("staging", "production"):
+            secreto = self.jwt_secret_key.get_secret_value()
+            if secreto == _DEFAULT_DEV_JWT_SECRET or len(secreto) < 32:
+                raise ValueError(
+                    "JWT_SECRET_KEY debe tener al menos 32 caracteres aleatorios "
+                    "y no puede usar el valor por defecto en staging/production."
+                )
         return self
 
     @property
     def database_url(self) -> str:
-        password = self.db_password.get_secret_value()
-        return (
-            f"postgresql://{self.db_user}:{password}"
-            f"@{self.db_host}:{self.db_port}/{self.db_name}"
+        return make_conninfo(
+            host=self.db_host,
+            port=self.db_port,
+            dbname=self.db_name,
+            user=self.db_user,
+            password=self.db_password.get_secret_value(),
+            connect_timeout=self.db_connect_timeout,
+            options=(
+                f"-c lock_timeout={self.db_lock_timeout_ms} "
+                f"-c statement_timeout={self.db_statement_timeout_ms}"
+            ),
         )
 
 

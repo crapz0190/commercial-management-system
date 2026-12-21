@@ -1,3 +1,6 @@
+-- NOTA: Los hashes Argon2id de usuarios seed corresponden a la clave de
+-- desarrollo 'DemoDev2026!'. NO usar estos seeds en producción.
+
 -- ============================================================================
 -- DATOS DE PRUEBA SINTÉTICOS (SEEDS) — POLIRUBRO MVP v1.3
 -- Archivo: database/seeds/datos_prueba.sql
@@ -8,10 +11,10 @@ BEGIN;
 
 -- 1. Usuarios (1 Admin raíz que da de alta a los Cajeros + acceso por email)
 INSERT INTO usuarios (nombre, username, email, password_hash, rol, creado_por, email_verificado) VALUES
-    ('Administrador Principal', 'admin', 'admin@polirubro-demo.com', 'hash_demo_admin', 'admin',  NULL, TRUE),
-    ('Operador Caja 1',         'caja1', 'caja1@polirubro-demo.com', 'hash_demo_caja1', 'cajero', 1,    TRUE),
-    ('Operador Caja 2',         'caja2', 'caja2@polirubro-demo.com', 'hash_demo_caja2', 'cajero', 1,    TRUE),
-    ('Operador Caja 3',         'caja3', 'caja3@polirubro-demo.com', 'hash_demo_caja3', 'cajero', 1,    TRUE);
+    ('Administrador Principal', 'admin', 'admin@polirubro-demo.com', '$argon2id$v=19$m=65536,t=3,p=4$kVs9xB8A03/O2REifdtu/A$g54OfXXtplbBR2YTXJdzQeDZkiPRlN/QHEovtObtG8I', 'admin',  NULL, TRUE),
+    ('Operador Caja 1',         'caja1', 'caja1@polirubro-demo.com', '$argon2id$v=19$m=65536,t=3,p=4$VVtERt/pmIf8tsefsmXykw$Lvto7qEtzOQg7QbcRqROsWQa+NsJN+U+Kxz78uMORlE', 'cajero', 1,    TRUE),
+    ('Operador Caja 2',         'caja2', 'caja2@polirubro-demo.com', '$argon2id$v=19$m=65536,t=3,p=4$TcpeNhjzRau2ZrqKI46fig$NQtwPgS/QF0/elJwrAwY0wynZ3IptdO/uVa0RomK5uo', 'cajero', 1,    TRUE),
+    ('Operador Caja 3',         'caja3', 'caja3@polirubro-demo.com', '$argon2id$v=19$m=65536,t=3,p=4$etLr6MNAPiKzt9llYHlq2A$fL8bPWb7pk+EDl35Hzs+8oauPYFxnPon7TrToPGb3Qk', 'cajero', 1,    TRUE);
 
 -- 2. Categorías (Rubros)
 INSERT INTO categorias (nombre, margen_default_pct) VALUES

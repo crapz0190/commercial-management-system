@@ -1,10 +1,6 @@
-from typing import Annotated, Any
+from fastapi import APIRouter, Request
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-import jwt
-
-from app.core.security import decode_access_token
+from app.core.dependencies import AdminUser
 from app.schemas.auth import (
     CajeroCreateRequest,
     EstadoUsuarioRequest,
@@ -15,36 +11,7 @@ from app.schemas.auth import (
 )
 from app.services import auth_service
 
-router = APIRouter(prefix="/auth", tags=["Seguridad y Operadores (v1.2)"])
-security_scheme = HTTPBearer()
-
-
-def get_current_user(
-    credentials: Annotated[HTTPAuthorizationCredentials, Depends(security_scheme)],
-) -> dict[str, Any]:
-    try:
-        payload = decode_access_token(credentials.credentials)
-        user_id = int(payload["sub"])
-    except (jwt.PyJWTError, KeyError, ValueError):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token inválido o expirado.",
-        )
-
-    user = auth_service.obtener_usuario_activo_por_id(user_id)
-    user["modo_vista"] = payload.get("modo_vista", user["rol"])
-    return user
-
-
-def require_admin(
-    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
-) -> dict[str, Any]:
-    if current_user["rol"] != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Acción restringida exclusivamente a Administradores.",
-        )
-    return current_user
+router = APIRouter(prefix="/auth", tags=["Seguridad y Operadores (v1.5)"])
 
 
 @router.post("/login")
@@ -58,17 +25,13 @@ def login(datos: LoginRequest):
 
 
 @router.get("/usuarios")
-def listar_operadores(admin: Annotated[dict[str, Any], Depends(require_admin)]):
+def listar_operadores(_: AdminUser):
     """Lista todos los operadores registrados (activos e inactivos)."""
     return auth_service.listar_operadores()
 
 
 @router.post("/usuarios", status_code=201)
-def crear_operador(
-    nuevo: CajeroCreateRequest,
-    request: Request,
-    admin: Annotated[dict[str, Any], Depends(require_admin)],
-):
+def crear_operador(nuevo: CajeroCreateRequest, request: Request, admin: AdminUser):
     """Alta controlada de cajeros o nuevos administradores por un Admin."""
     return auth_service.crear_operador(
         nombre=nuevo.nombre,
@@ -86,7 +49,7 @@ def cambiar_estado_operador(
     usuario_id: int,
     datos: EstadoUsuarioRequest,
     request: Request,
-    admin: Annotated[dict[str, Any], Depends(require_admin)],
+    admin: AdminUser,
 ):
     """Baja lógica (Soft Delete) o reactivación de un operador."""
     return auth_service.cambiar_estado_operador(
@@ -105,7 +68,7 @@ def solicitar_recuperacion_clave(datos: SolicitudRecuperacionRequest):
 
 
 @router.get("/solicitudes-pendientes")
-def listar_solicitudes_pendientes(admin: Annotated[dict[str, Any], Depends(require_admin)]):
+def listar_solicitudes_pendientes(_: AdminUser):
     """Paso 2: El Admin consulta las solicitudes de clave pendientes."""
     return auth_service.listar_solicitudes_pendientes()
 
@@ -115,7 +78,7 @@ def resolver_solicitud_seguridad(
     solicitud_id: int,
     decision: ResolverSolicitudRequest,
     request: Request,
-    admin: Annotated[dict[str, Any], Depends(require_admin)],
+    admin: AdminUser,
 ):
     """Paso 3: El Admin aprueba (emite token temporal de 30 min) o rechaza la solicitud."""
     return auth_service.resolver_solicitud_seguridad(

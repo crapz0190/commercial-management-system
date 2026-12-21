@@ -1,32 +1,69 @@
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
-from psycopg import errors
 
+from psycopg import errors as pg_errors
+from psycopg import sql
+
+from app.config import get_settings
+from app.core.exceptions import AppError, ConflictError, NotFoundError
+from app.core.security import registrar_auditoria
 from app.database import get_db_cursor
 from app.schemas.productos import ProductoCreate, ProductoUpdate
 
+_COLUMNAS_PUBLICAS = (
+    "id",
+    "codigo_barras",
+    "plu_balanza",
+    "nombre",
+    "categoria_id",
+    "proveedor_id",
+    "tipo_unidad",
+    "alicuota_iva",
+    "precio_minorista",
+    "precio_mayorista",
+    "stock_actual",
+    "stock_minimo",
+    "aplica_descuento_medio_pago",
+    "activo",
+    "actualizado_en",
+)
+_COLUMNAS_ADMIN = (*_COLUMNAS_PUBLICAS, "costo_unitario_actual", "margen_objetivo_pct")
+_CAMPOS_ACTUALIZABLES = frozenset(
+    {
+        "nombre",
+        "precio_minorista",
+        "precio_mayorista",
+        "costo_unitario_actual",
+        "stock_minimo",
+        "aplica_descuento_medio_pago",
+        "activo",
+    }
+)
 
-class ProductoNotFoundError(Exception):
-    pass
+
+def _cols_sql(incluir_costos: bool) -> sql.Composed:
+    cols = _COLUMNAS_ADMIN if incluir_costos else _COLUMNAS_PUBLICAS
+    return sql.SQL(", ").join(sql.Identifier(c) for c in cols)
 
 
-class ProductoConflictError(Exception):
-    pass
+def _validar_digito_control_ean13(codigo: str) -> bool:
+    digitos = [int(c) for c in codigo]
+    suma = sum(d * (1 if idx % 2 == 0 else 3) for idx, d in enumerate(digitos[:12]))
+    esperado = (10 - (suma % 10)) % 10
+    return digitos[12] == esperado
 
 
 def parsear_etiqueta_balanza(codigo: str) -> dict[str, Any] | None:
     """
     Decodifica códigos EAN-13 emitidos por balanzas comerciales (prefijo '20' o '21').
-    Formato estándar (13 dígitos):
-      - Prefijo (2): '20' = peso en gramos | '21' = importe total
-      - PLU (5):     dígitos [2:7] (se recorta con lstrip('0') si hace falta para cruzar)
-      - Valor (5):   dígitos [7:12] (gramos o centavos/pesos según balanza)
-      - Dígito control (1): dígito [12]
+    Valida longitud, dígitos y dígito verificador EAN-13 (módulo 10).
     """
     limpio = codigo.strip()
     if len(limpio) != 13 or not limpio.isdigit():
         return None
     if not limpio.startswith(("20", "21")):
+        return None
+    if not _validar_digito_control_ean13(limpio):
         return None
 
     tipo = "peso" if limpio.startswith("20") else "importe"
@@ -42,28 +79,33 @@ def parsear_etiqueta_balanza(codigo: str) -> dict[str, Any] | None:
     }
 
 
-def escanear_codigo(codigo: str, tipo_precio: str = "minorista") -> dict[str, Any]:
+def escanear_codigo(
+    codigo: str,
+    tipo_precio: str = "minorista",
+    *,
+    incluir_costos: bool = False,
+) -> dict[str, Any]:
     """Resuelve un escaneo en caja: EAN-13, código interno (INT-xxx) o etiqueta de balanza."""
     limpio = codigo.strip()
     balanza = parsear_etiqueta_balanza(limpio)
+    cols = _cols_sql(incluir_costos)
+    settings = get_settings()
 
     with get_db_cursor() as cur:
         if balanza:
-            cur.execute(
-                """
-                SELECT * FROM productos
-                WHERE activo = TRUE AND plu_balanza = ANY(%s)
-                LIMIT 1;
-                """,
-                (list(balanza["plu_candidatos"]),),
-            )
+            query = sql.SQL(
+                "SELECT {cols} FROM productos "
+                "WHERE activo = TRUE AND plu_balanza = ANY(%s) LIMIT 1;"
+            ).format(cols=cols)
+            cur.execute(query, (list(balanza["plu_candidatos"]),))
             producto = cur.fetchone()
             if not producto:
-                raise ProductoNotFoundError(
-                    f"No se encontró producto activo para el PLU de balanza '{balanza['plu_raw']}'."
+                raise NotFoundError(
+                    f"No se encontró producto activo para PLU '{balanza['plu_raw']}'.",
+                    code="PRODUCT_NOT_FOUND",
                 )
 
-            precio_kg = (
+            precio_kg = Decimal(
                 producto["precio_mayorista"]
                 if tipo_precio == "mayorista" and producto["precio_mayorista"] is not None
                 else producto["precio_minorista"]
@@ -76,7 +118,12 @@ def escanear_codigo(codigo: str, tipo_precio: str = "minorista") -> dict[str, An
                 subtotal = (cantidad * precio_kg).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                 origen = "balanza_peso"
             else:
-                subtotal = Decimal(balanza["valor_raw"]).quantize(Decimal("0.01"))
+                valor = Decimal(balanza["valor_raw"])
+                subtotal = (
+                    (valor / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                    if settings.balanza_importe_en_centavos
+                    else valor.quantize(Decimal("0.01"))
+                )
                 cantidad = (
                     (subtotal / precio_kg).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
                     if precio_kg > 0
@@ -92,21 +139,19 @@ def escanear_codigo(codigo: str, tipo_precio: str = "minorista") -> dict[str, An
                 "subtotal_estimado": subtotal,
             }
 
-        # Búsqueda normal: EAN-13, código interno o PLU directo tipeado
-        cur.execute(
-            """
-            SELECT * FROM productos
-            WHERE activo = TRUE
-              AND (codigo_barras = %s OR plu_balanza = %s)
-            LIMIT 1;
-            """,
-            (limpio, limpio),
-        )
+        query_directa = sql.SQL(
+            "SELECT {cols} FROM productos "
+            "WHERE activo = TRUE AND (codigo_barras = %s OR plu_balanza = %s) LIMIT 1;"
+        ).format(cols=cols)
+        cur.execute(query_directa, (limpio, limpio))
         producto = cur.fetchone()
         if not producto:
-            raise ProductoNotFoundError(f"Producto no encontrado para el código '{limpio}'.")
+            raise NotFoundError(
+                f"Producto no encontrado para el código '{limpio}'.",
+                code="PRODUCT_NOT_FOUND",
+            )
 
-        precio_unit = (
+        precio_unit = Decimal(
             producto["precio_mayorista"]
             if tipo_precio == "mayorista" and producto["precio_mayorista"] is not None
             else producto["precio_minorista"]
@@ -116,35 +161,53 @@ def escanear_codigo(codigo: str, tipo_precio: str = "minorista") -> dict[str, An
             "codigo_leido": limpio,
             "producto": producto,
             "cantidad_detectada": Decimal("1.000"),
-            "subtotal_estimado": Decimal(precio_unit).quantize(Decimal("0.01")),
+            "subtotal_estimado": precio_unit.quantize(Decimal("0.01")),
         }
 
 
-def listar_productos(buscar: str | None = None, solo_activos: bool = True, limite: int = 50) -> list[dict[str, Any]]:
-    condiciones = []
+def listar_productos(
+    buscar: str | None = None,
+    solo_activos: bool = True,
+    limite: int = 50,
+    *,
+    incluir_costos: bool = False,
+) -> list[dict[str, Any]]:
+    condiciones: list[sql.Composable] = []
     params: list[Any] = []
 
     if solo_activos:
-        condiciones.append("activo = TRUE")
+        condiciones.append(sql.SQL("activo = TRUE"))
     if buscar:
-        condiciones.append("(nombre ILIKE %s OR codigo_barras = %s OR plu_balanza = %s)")
+        condiciones.append(
+            sql.SQL("(nombre ILIKE %s OR codigo_barras = %s OR plu_balanza = %s)")
+        )
         params.extend([f"%{buscar}%", buscar, buscar])
 
-    where_sql = f"WHERE {' AND '.join(condiciones)}" if condiciones else ""
+    where_sql = (
+        sql.SQL("WHERE {}").format(sql.SQL(" AND ").join(condiciones))
+        if condiciones
+        else sql.SQL("")
+    )
+    query = sql.SQL("SELECT {cols} FROM productos {where} ORDER BY nombre ASC LIMIT %s;").format(
+        cols=_cols_sql(incluir_costos),
+        where=where_sql,
+    )
     params.append(limite)
 
     with get_db_cursor() as cur:
-        cur.execute(
-            f"SELECT * FROM productos {where_sql} ORDER BY nombre ASC LIMIT %s;",
-            params,
-        )
+        cur.execute(query, params)
         return cur.fetchall()
 
 
-def crear_producto(datos: ProductoCreate) -> dict[str, Any]:
+def crear_producto(
+    datos: ProductoCreate,
+    usuario_id: int,
+    ip_origen: str | None = None,
+) -> dict[str, Any]:
+    cols = _cols_sql(True)
     try:
         with get_db_cursor() as cur:
-            cur.execute(
+            query = sql.SQL(
                 """
                 INSERT INTO productos (
                     codigo_barras, plu_balanza, nombre, categoria_id, proveedor_id,
@@ -154,8 +217,11 @@ def crear_producto(datos: ProductoCreate) -> dict[str, Any]:
                 ) VALUES (
                     %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
                 )
-                RETURNING *;
-                """,
+                RETURNING {cols};
+                """
+            ).format(cols=cols)
+            cur.execute(
+                query,
                 (
                     datos.codigo_barras,
                     datos.plu_balanza,
@@ -173,44 +239,83 @@ def crear_producto(datos: ProductoCreate) -> dict[str, Any]:
                     datos.aplica_descuento_medio_pago,
                 ),
             )
-            return cur.fetchone()
-    except errors.UniqueViolation as exc:
-        raise ProductoConflictError("Ya existe un producto con ese codigo_barras o plu_balanza.") from exc
+            creado = cur.fetchone()
+            if creado is None:
+                raise AppError("No se pudo recuperar el producto recién creado.")
+            registrar_auditoria(
+                cur,
+                usuario_id=usuario_id,
+                accion="ALTA_PRODUCTO",
+                tabla_afectada="productos",
+                registro_id=creado["id"],
+                detalle={
+                    "nombre": creado["nombre"],
+                    "codigo_barras": creado["codigo_barras"],
+                    "plu_balanza": creado["plu_balanza"],
+                },
+                ip_origen=ip_origen,
+            )
+            return creado
+    except pg_errors.UniqueViolation as exc:
+        raise ConflictError(
+            "Ya existe un producto con ese codigo_barras o plu_balanza.",
+            code="PRODUCT_ALREADY_EXISTS",
+        ) from exc
 
 
-def actualizar_producto(producto_id: int, datos: ProductoUpdate, usuario_id: int) -> dict[str, Any]:
-    """Actualiza un producto y registra historial_precios si cambia costo o precio minorista."""
+def actualizar_producto(
+    producto_id: int,
+    datos: ProductoUpdate,
+    usuario_id: int,
+    ip_origen: str | None = None,
+) -> dict[str, Any]:
+    """Actualiza un producto y audita cambios en historial_precios y logs_auditoria."""
+    cols = _cols_sql(True)
     with get_db_cursor() as cur:
-        cur.execute("SELECT * FROM productos WHERE id = %s FOR UPDATE;", (producto_id,))
+        select_query = sql.SQL("SELECT {cols} FROM productos WHERE id = %s FOR UPDATE;").format(
+            cols=cols
+        )
+        cur.execute(select_query, (producto_id,))
         actual = cur.fetchone()
         if not actual:
-            raise ProductoNotFoundError(f"Producto id={producto_id} no encontrado.")
+            raise NotFoundError(
+                f"Producto id={producto_id} no encontrado.",
+                code="PRODUCT_NOT_FOUND",
+            )
 
-        campos = datos.model_dump(exclude_unset=True, exclude={"motivo_cambio"})
+        raw_campos = datos.model_dump(exclude_unset=True, exclude={"motivo_cambio"})
+        campos = {k: v for k, v in raw_campos.items() if k in _CAMPOS_ACTUALIZABLES}
         if not campos:
             return actual
 
-        set_clauses = [f"{col} = %s" for col in campos]
-        set_clauses.append("actualizado_en = NOW()")
-        valores = list(campos.values()) + [producto_id]
+        asignaciones: list[sql.Composable] = [
+            sql.SQL("{} = %s").format(sql.Identifier(col)) for col in campos
+        ]
+        asignaciones.append(sql.SQL("actualizado_en = NOW()"))
+        valores = [*campos.values(), producto_id]
 
-        cur.execute(
-            f"UPDATE productos SET {', '.join(set_clauses)} WHERE id = %s RETURNING *;",
-            valores,
-        )
+        update_query = sql.SQL(
+            "UPDATE productos SET {sets} WHERE id = %s RETURNING {cols};"
+        ).format(sets=sql.SQL(", ").join(asignaciones), cols=cols)
+        cur.execute(update_query, valores)
         actualizado = cur.fetchone()
+        if actualizado is None:
+            raise AppError(f"No se pudo recuperar el producto actualizado id={producto_id}.")
 
         cambio_costo = actual["costo_unitario_actual"] != actualizado["costo_unitario_actual"]
-        cambio_precio = actual["precio_minorista"] != actualizado["precio_minorista"]
-        if cambio_costo or cambio_precio:
+        cambio_min = actual["precio_minorista"] != actualizado["precio_minorista"]
+        cambio_may = actual["precio_mayorista"] != actualizado["precio_mayorista"]
+
+        if cambio_costo or cambio_min or cambio_may:
             cur.execute(
                 """
                 INSERT INTO historial_precios (
                     producto_id, usuario_id, compra_id,
                     costo_anterior, costo_nuevo,
                     precio_minorista_anterior, precio_minorista_nuevo,
+                    precio_mayorista_anterior, precio_mayorista_nuevo,
                     motivo
-                ) VALUES (%s, %s, NULL, %s, %s, %s, %s, %s);
+                ) VALUES (%s, %s, NULL, %s, %s, %s, %s, %s, %s, %s);
                 """,
                 (
                     producto_id,
@@ -219,8 +324,19 @@ def actualizar_producto(producto_id: int, datos: ProductoUpdate, usuario_id: int
                     actualizado["costo_unitario_actual"],
                     actual["precio_minorista"],
                     actualizado["precio_minorista"],
+                    actual["precio_mayorista"],
+                    actualizado["precio_mayorista"],
                     datos.motivo_cambio or "Ajuste manual desde catálogo",
                 ),
             )
 
+        registrar_auditoria(
+            cur,
+            usuario_id=usuario_id,
+            accion="ACTUALIZAR_PRODUCTO",
+            tabla_afectada="productos",
+            registro_id=producto_id,
+            detalle={"campos": sorted(campos.keys()), "motivo": datos.motivo_cambio},
+            ip_origen=ip_origen,
+        )
         return actualizado

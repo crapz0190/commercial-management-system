@@ -1,52 +1,77 @@
-from datetime import datetime, timedelta, timezone
 import secrets
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import HTTPException, status
-import psycopg
+from psycopg import errors as pg_errors
 
+from app.core.exceptions import (
+    AppError,
+    BusinessRuleError,
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    UnauthorizedError,
+)
 from app.core.security import (
     create_access_token,
     hash_password,
     hash_token,
     registrar_auditoria,
+    verify_dummy_password,
     verify_password,
 )
 from app.database import get_db_cursor
+
+_MSG_SOLICITUD_GENERICA = (
+    "Si la cuenta existe y está activa, la solicitud fue enviada al Administrador."
+)
 
 
 def obtener_usuario_activo_por_id(user_id: int) -> dict[str, Any]:
     with get_db_cursor() as cur:
         cur.execute(
-            "SELECT id, nombre, username, email, rol, activo FROM usuarios WHERE id = %s;",
+            """
+            SELECT id, nombre, username, email, rol, activo, token_version
+            FROM usuarios
+            WHERE id = %s;
+            """,
             (user_id,),
         )
         user = cur.fetchone()
 
     if not user or not user["activo"]:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Usuario inexistente o dado de baja.",
-        )
+        raise ForbiddenError("Usuario inexistente o dado de baja.", code="USER_INACTIVE")
     return user
 
 
-def autenticar_usuario(identificador: str, password: str, modo_vista_solicitado: str | None) -> dict[str, Any]:
+def autenticar_usuario(
+    identificador: str,
+    password: str,
+    modo_vista_solicitado: str | None,
+) -> dict[str, Any]:
     with get_db_cursor() as cur:
         cur.execute(
             """
-            SELECT id, nombre, username, email, password_hash, rol, activo
+            SELECT id, nombre, username, email, password_hash, rol, activo, token_version
             FROM usuarios
-            WHERE username = %s OR email = %s;
+            WHERE LOWER(username) = LOWER(%s) OR LOWER(email) = LOWER(%s);
             """,
             (identificador, identificador),
         )
         user = cur.fetchone()
 
-        if not user or not user["activo"] or not verify_password(password, user["password_hash"]):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Credenciales inválidas o cuenta desactivada.",
+        if not user:
+            verify_dummy_password(password)
+            raise UnauthorizedError(
+                "Credenciales inválidas o cuenta desactivada.",
+                code="INVALID_CREDENTIALS",
+            )
+
+        password_valida = verify_password(password, user["password_hash"])
+        if not user["activo"] or not password_valida:
+            raise UnauthorizedError(
+                "Credenciales inválidas o cuenta desactivada.",
+                code="INVALID_CREDENTIALS",
             )
 
         modo_vista = user["rol"]
@@ -60,11 +85,12 @@ def autenticar_usuario(identificador: str, password: str, modo_vista_solicitado:
         username=user["username"],
         rol=user["rol"],
         modo_vista=modo_vista,
+        token_version=user["token_version"],
     )
 
     return {
         "access_token": token_jwt,
-        "token_type": "bearer",
+        "token_type": "bearer",  # noqa: S105
         "usuario": {
             "id": user["id"],
             "nombre": user["nombre"],
@@ -97,19 +123,22 @@ def crear_operador(
     ip_origen: str | None,
 ) -> dict[str, Any]:
     hashed = hash_password(password_inicial)
+    email_norm = email.strip().lower()
     try:
         with get_db_cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO usuarios
-                    (nombre, username, email, password_hash, rol, creado_por, email_verificado)
+                INSERT INTO usuarios (
+                    nombre, username, email, password_hash, rol, creado_por, email_verificado
+                )
                 VALUES (%s, %s, %s, %s, %s, %s, TRUE)
                 RETURNING id, nombre, username, email, rol, activo, creado_en;
                 """,
-                (nombre, username, email, hashed, rol, admin_id),
+                (nombre.strip(), username.strip(), email_norm, hashed, rol, admin_id),
             )
             creado = cur.fetchone()
-            assert creado is not None
+            if creado is None:
+                raise AppError("No se pudo obtener el operador recién creado.")
             registrar_auditoria(
                 cur,
                 usuario_id=admin_id,
@@ -120,8 +149,11 @@ def crear_operador(
                 ip_origen=ip_origen,
             )
         return {"mensaje": "Operador dado de alta correctamente.", "operador": creado}
-    except psycopg.errors.UniqueViolation:
-        raise HTTPException(status_code=409, detail="El username o email ya está registrado.")
+    except pg_errors.UniqueViolation as exc:
+        raise ConflictError(
+            "El username o email ya está registrado.",
+            code="USER_ALREADY_EXISTS",
+        ) from exc
 
 
 def cambiar_estado_operador(
@@ -132,24 +164,25 @@ def cambiar_estado_operador(
     ip_origen: str | None,
 ) -> dict[str, Any]:
     if usuario_id == admin_id and not activo:
-        raise HTTPException(
-            status_code=400,
-            detail="Un administrador no puede darse de baja a sí mismo.",
+        raise BusinessRuleError(
+            "Un administrador no puede darse de baja a sí mismo.",
+            code="SELF_DEACTIVATION_NOT_ALLOWED",
         )
 
     with get_db_cursor() as cur:
         cur.execute(
             """
             UPDATE usuarios
-            SET activo = %s
+            SET activo = %s,
+                token_version = CASE WHEN %s = FALSE THEN token_version + 1 ELSE token_version END
             WHERE id = %s
             RETURNING id, username, rol, activo;
             """,
-            (activo, usuario_id),
+            (activo, activo, usuario_id),
         )
         actualizado = cur.fetchone()
         if not actualizado:
-            raise HTTPException(status_code=404, detail="Usuario no encontrado.")
+            raise NotFoundError("Usuario no encontrado.", code="USER_NOT_FOUND")
 
         accion = "REACTIVAR_OPERADOR" if activo else "BAJA_OPERADOR"
         registrar_auditoria(
@@ -168,34 +201,30 @@ def cambiar_estado_operador(
 def solicitar_recuperacion_clave(identificador: str) -> dict[str, str]:
     with get_db_cursor() as cur:
         cur.execute(
-            "SELECT id, username, activo FROM usuarios WHERE username = %s OR email = %s;",
+            """
+            SELECT id, activo
+            FROM usuarios
+            WHERE LOWER(username) = LOWER(%s) OR LOWER(email) = LOWER(%s);
+            """,
             (identificador, identificador),
         )
         user = cur.fetchone()
 
         if not user or not user["activo"]:
-            return {"mensaje": "Si la cuenta existe, la solicitud fue enviada al Administrador."}
-
-        cur.execute(
-            """
-            SELECT id FROM solicitudes_seguridad
-            WHERE usuario_id = %s AND tipo = 'recuperacion_password' AND estado = 'pendiente_aprobacion';
-            """,
-            (user["id"],),
-        )
-        if cur.fetchone():
-            return {"mensaje": "Ya existe una solicitud pendiente de aprobación para este usuario."}
+            return {"mensaje": _MSG_SOLICITUD_GENERICA}
 
         cur.execute(
             """
             INSERT INTO solicitudes_seguridad (usuario_id, tipo, estado)
             VALUES (%s, 'recuperacion_password', 'pendiente_aprobacion')
-            RETURNING id;
+            ON CONFLICT (usuario_id, tipo)
+                WHERE estado = 'pendiente_aprobacion'
+            DO NOTHING;
             """,
             (user["id"],),
         )
 
-    return {"mensaje": "Solicitud enviada. Un Administrador debe aprobarla para continuar."}
+    return {"mensaje": _MSG_SOLICITUD_GENERICA}
 
 
 def listar_solicitudes_pendientes() -> list[dict[str, Any]]:
@@ -231,14 +260,17 @@ def resolver_solicitud_seguridad(
         )
         sol = cur.fetchone()
         if not sol:
-            raise HTTPException(status_code=404, detail="Solicitud no encontrada.")
+            raise NotFoundError("Solicitud no encontrada.", code="REQUEST_NOT_FOUND")
         if sol["estado"] != "pendiente_aprobacion":
-            raise HTTPException(status_code=400, detail=f"La solicitud ya fue procesada ({sol['estado']}).")
+            raise BusinessRuleError(
+                f"La solicitud ya fue procesada ({sol['estado']}).",
+                code="REQUEST_ALREADY_PROCESSED",
+            )
 
         if aprobar:
             token_plano = secrets.token_urlsafe(24)
             token_hasheado = hash_token(token_plano)
-            expira = datetime.now(timezone.utc) + timedelta(minutes=30)
+            expira = datetime.now(UTC) + timedelta(minutes=30)
 
             cur.execute(
                 """
@@ -290,9 +322,14 @@ def resolver_solicitud_seguridad(
         return {"mensaje": "Solicitud rechazada y registrada en auditoría."}
 
 
-def restablecer_clave_con_token(token: str, nueva_password: str, ip_origen: str | None) -> dict[str, str]:
+def restablecer_clave_con_token(
+    token: str,
+    nueva_password: str,
+    ip_origen: str | None,
+) -> dict[str, str]:
     token_hasheado = hash_token(token)
     nueva_hash = hash_password(nueva_password)
+    expirado = False
 
     with get_db_cursor() as cur:
         cur.execute(
@@ -305,23 +342,42 @@ def restablecer_clave_con_token(token: str, nueva_password: str, ip_origen: str 
         )
         sol = cur.fetchone()
         if not sol or sol["estado"] != "aprobada":
-            raise HTTPException(status_code=400, detail="Token inválido o no aprobado.")
+            raise BusinessRuleError("Token inválido o no aprobado.", code="RESET_TOKEN_INVALID")
 
-        if sol["expira_en"] < datetime.now(timezone.utc):
-            cur.execute("UPDATE solicitudes_seguridad SET estado = 'expirada' WHERE id = %s;", (sol["id"],))
-            raise HTTPException(status_code=400, detail="El token ha expirado. Solicite uno nuevo al Admin.")
+        if sol["expira_en"] < datetime.now(UTC):
+            cur.execute(
+                "UPDATE solicitudes_seguridad SET estado = 'expirada' WHERE id = %s;",
+                (sol["id"],),
+            )
+            expirado = True
+        else:
+            cur.execute(
+                """
+                UPDATE usuarios
+                SET password_hash = %s,
+                    token_version = token_version + 1
+                WHERE id = %s;
+                """,
+                (nueva_hash, sol["usuario_id"]),
+            )
+            cur.execute(
+                "UPDATE solicitudes_seguridad SET estado = 'completada' WHERE id = %s;",
+                (sol["id"],),
+            )
+            registrar_auditoria(
+                cur,
+                usuario_id=sol["usuario_id"],
+                accion="CAMBIO_CLAVE_COMPLETADO",
+                tabla_afectada="usuarios",
+                registro_id=sol["usuario_id"],
+                detalle={"solicitud_id": sol["id"]},
+                ip_origen=ip_origen,
+            )
 
-        cur.execute("UPDATE usuarios SET password_hash = %s WHERE id = %s;", (nueva_hash, sol["usuario_id"]))
-        cur.execute("UPDATE solicitudes_seguridad SET estado = 'completada' WHERE id = %s;", (sol["id"],))
-
-        registrar_auditoria(
-            cur,
-            usuario_id=sol["usuario_id"],
-            accion="CAMBIO_CLAVE_COMPLETADO",
-            tabla_afectada="usuarios",
-            registro_id=sol["usuario_id"],
-            detalle={"solicitud_id": sol["id"]},
-            ip_origen=ip_origen,
+    if expirado:
+        raise BusinessRuleError(
+            "El token ha expirado. Solicite uno nuevo al Admin.",
+            code="RESET_TOKEN_EXPIRED",
         )
 
     return {"mensaje": "Contraseña actualizada correctamente. Ya puede iniciar sesión."}

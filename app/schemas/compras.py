@@ -1,10 +1,11 @@
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field
 
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 TipoComprobante = Literal["A", "B", "C", "X"]
+_TOLERANCIA_CUADRE = Decimal("0.05")
 
 
 class ItemCompraInput(BaseModel):
@@ -26,6 +27,38 @@ class CompraCreate(BaseModel):
     actualizar_precios_venta: bool = True
     items: list[ItemCompraInput] = Field(..., min_length=1)
 
+    @field_validator("numero_comprobante")
+    @classmethod
+    def limpiar_numero(cls, v: str) -> str:
+        limpio = v.strip()
+        if not limpio:
+            raise ValueError("El numero_comprobante no puede estar vacío.")
+        return limpio
+
+    @model_validator(mode="after")
+    def validar_cuadre_factura(self) -> "CompraCreate":
+        suma_items = sum(
+            (item.cantidad * item.costo_unitario_facturado for item in self.items),
+            Decimal("0.00"),
+        )
+        if abs(suma_items - self.subtotal_neto) > _TOLERANCIA_CUADRE:
+            raise ValueError(
+                f"La suma de ítems ({suma_items:.2f}) no coincide con "
+                f"subtotal_neto ({self.subtotal_neto:.2f})."
+            )
+        total_esperado = (
+            self.subtotal_neto
+            - self.descuento_global
+            + self.percepciones_iva_iibb
+            + self.impuestos_internos
+        )
+        if abs(total_esperado - self.total_factura) > _TOLERANCIA_CUADRE:
+            raise ValueError(
+                f"El total_factura ({self.total_factura:.2f}) no cuadra con "
+                f"el neto menos descuentos más impuestos ({total_esperado:.2f})."
+            )
+        return self
+
 
 class CompraResponse(BaseModel):
     id: int
@@ -45,9 +78,16 @@ class CorteDesposteInput(BaseModel):
     producto_id: int = Field(..., gt=0)
     peso_obtenido_kg: Decimal = Field(..., gt=0)
     cantidad_piezas: int = Field(default=0, ge=0)
-    margen_aplicado_pct: Decimal = Field(..., description="Permite negativos (ej. -5.00 en picada)")
+    margen_aplicado_pct: Decimal = Field(
+        ...,
+        gt=Decimal("-100"),
+        lt=Decimal("100"),
+        description="Margen sobre venta (-99.99 a 99.99; admite negativos ej. -5.00 en picada)",
+    )
     precio_venta_kg_confirmado: Decimal | None = Field(
-        default=None, ge=0, description="Si se omite, se usa el precio sugerido redondeado"
+        default=None,
+        ge=0,
+        description="Si se omite, se usa el precio sugerido redondeado",
     )
 
 

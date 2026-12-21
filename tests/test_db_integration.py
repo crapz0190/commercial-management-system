@@ -1,0 +1,160 @@
+import os
+from collections.abc import Generator
+from typing import Any
+
+import psycopg
+import pytest
+from psycopg import errors as pg_errors
+from psycopg import sql
+from psycopg.rows import dict_row
+
+TEST_DB_URL = os.getenv("TEST_DATABASE_URL")
+
+pytestmark = pytest.mark.skipif(
+    not TEST_DB_URL,
+    reason="TEST_DATABASE_URL no definida; omitiendo tests de integración PostgreSQL.",
+)
+
+
+@pytest.fixture
+def db_ctx() -> Generator[tuple[psycopg.Connection[dict[str, Any]], int, int]]:
+    assert TEST_DB_URL is not None
+    conn = psycopg.connect(TEST_DB_URL, row_factory=dict_row, autocommit=False)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO usuarios (nombre, username, email, password_hash, rol)
+                VALUES (
+                    'Test Admin',
+                    'test_ci_admin',
+                    'test_ci@example.com',
+                    '$argon2id$x',
+                    'admin'
+                )
+                RETURNING id;
+                """
+            )
+            user_row = cur.fetchone()
+            assert user_row is not None
+            cur.execute(
+                """
+                INSERT INTO categorias (nombre, margen_default_pct)
+                VALUES ('Test CI Cat', 30.00)
+                RETURNING id;
+                """
+            )
+            cat_row = cur.fetchone()
+            assert cat_row is not None
+        yield conn, int(user_row["id"]), int(cat_row["id"])
+    finally:
+        conn.rollback()
+        conn.close()
+
+
+def test_indice_unico_turno_abierto_por_terminal(
+    db_ctx: tuple[psycopg.Connection[dict[str, Any]], int, int],
+) -> None:
+    conn, user_id, _ = db_ctx
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO turnos_caja (terminal_id, usuario_id, monto_inicial_efectivo, estado)
+            VALUES ('PC-1', %s, 1000.00, 'abierta');
+            """,
+            (user_id,),
+        )
+        with pytest.raises(pg_errors.UniqueViolation), conn.transaction():
+            cur.execute(
+                """
+                INSERT INTO turnos_caja (terminal_id, usuario_id, monto_inicial_efectivo, estado)
+                VALUES ('PC-1', %s, 2000.00, 'abierta');
+                """,
+                (user_id,),
+            )
+
+
+def test_checks_producto_identificador_y_margen(
+    db_ctx: tuple[psycopg.Connection[dict[str, Any]], int, int],
+) -> None:
+    conn, _, cat_id = db_ctx
+    with conn.cursor() as cur:
+        with pytest.raises(pg_errors.CheckViolation), conn.transaction():
+            cur.execute(
+                """
+                INSERT INTO productos (nombre, categoria_id, tipo_unidad, precio_minorista)
+                VALUES ('Sin codigo', %s, 'unidad', 500.00);
+                """,
+                (cat_id,),
+            )
+        with pytest.raises(pg_errors.CheckViolation), conn.transaction():
+            cur.execute(
+                """
+                INSERT INTO productos (
+                    codigo_barras, nombre, categoria_id, tipo_unidad,
+                    margen_objetivo_pct, precio_minorista
+                )
+                VALUES ('9990001112223', 'Margen 100', %s, 'unidad', 100.00, 500.00);
+                """,
+                (cat_id,),
+            )
+
+
+def test_check_desposte_merma_no_negativa(
+    db_ctx: tuple[psycopg.Connection[dict[str, Any]], int, int],
+) -> None:
+    conn, user_id, _ = db_ctx
+    with conn.cursor() as cur, pytest.raises(pg_errors.CheckViolation), conn.transaction():
+        cur.execute(
+            """
+            INSERT INTO lotes_desposte (
+                usuario_id, peso_bruto_factura_kg, costo_total_lote, peso_limpio_vendible_kg
+            )
+            VALUES (%s, 100.000, 500000.00, 105.000);
+            """,
+            (user_id,),
+        )
+
+
+@pytest.mark.parametrize(
+    "vista",
+    [
+        "vw_resumen_financiero_diario",
+        "vw_top_50_productos",
+        "vw_cuentas_por_cobrar",
+        "vw_balance_ingresos_vs_egresos",
+    ],
+)
+def test_vistas_analiticas_bi_responden(
+    db_ctx: tuple[psycopg.Connection[dict[str, Any]], int, int],
+    vista: str,
+) -> None:
+    conn, _, _ = db_ctx
+    with conn.cursor() as cur:
+        cur.execute(
+            sql.SQL("SELECT * FROM {} LIMIT 5;").format(sql.Identifier(vista))
+        )
+        assert isinstance(cur.fetchall(), list)
+
+
+def test_idempotency_keys_pk_compuesta(
+    db_ctx: tuple[psycopg.Connection[dict[str, Any]], int, int],
+) -> None:
+    conn, user_id, _ = db_ctx
+    req_hash = "a" * 64
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO idempotency_keys (clave, usuario_id, endpoint, request_hash)
+            VALUES ('venta-test-0001', %s, 'POST /ventas', %s);
+            """,
+            (user_id, req_hash),
+        )
+        with pytest.raises(pg_errors.UniqueViolation), conn.transaction():
+            cur.execute(
+                """
+                INSERT INTO idempotency_keys (clave, usuario_id, endpoint, request_hash)
+                VALUES ('venta-test-0001', %s, 'POST /ventas', %s);
+                """,
+                (user_id, req_hash),
+            )

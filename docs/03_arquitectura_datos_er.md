@@ -1,4 +1,4 @@
-# Arquitectura de Datos y Modelo Entidad-Relación (DER) — v1.0 MVP
+# Arquitectura de Datos y Modelo Entidad-Relación (DER) — v1.5
 
 **Proyecto:** Sistema de Gestión Comercial Polirubro (`commercial-management-system`)  
 **Motor de Base de Datos:** PostgreSQL 15+  
@@ -18,7 +18,7 @@ El modelo relacional está normalizado hasta la **Tercera Forma Normal (3FN)** y
 ## 2. Dominios Funcionales y Diccionario de Tablas (19 Tablas)
 
 ### Dominio A: Seguridad y Control de Acceso
-* **`usuarios`**: Almacena los credenciales (`password_hash`) y roles estrictos (`admin` para dueños con acceso a costos/desposte/anulaciones; `cajero` para operadores de mostrador).
+* **`usuarios`**: Almacena credenciales (`password_hash` Argon2id), roles estrictos (`admin`, `cajero`), `activo`, `creado_por` y `token_version` (para revocación inmediata de JWTs ante cambios de clave o bajas). Índices únicos case-insensitive en `LOWER(username)` y `LOWER(email)`.
 
 ### Dominio B: Catálogo Multi-formato y Promociones Flexibles
 * **`categorias`**: Rubros comerciales (Carnicería, Bebidas, Almacén, Lácteos, Verdulería, Golosinas) con su `% de margen por defecto`.
@@ -40,11 +40,20 @@ El modelo relacional está normalizado hasta la **Tercera Forma Normal (3FN)** y
 * **`config_medios_pago`**: Parametrización de medios aceptados (`efectivo`, `transferencia`, `debito`, `credito_1_cuota`, `qr`, `cuenta_corriente`, `saldo_a_favor`), sus comisiones bancarias (`0.97%` débito/QR, `2.18%` crédito 1 cuota), días de acreditación y habilitación para promociones.
 * **`clientes` y `movimientos_cuenta_cliente`**: Reemplazo del cuaderno manual mediante perfiles de confianza (`habilitado_fiado`, `solo_saldo_favor`, `bloqueado`), límite de crédito y libro mayor cronológico (`cargo_fiado`, `abono_pago`, `saldo_favor_devolucion`, `uso_saldo_favor`).
 
-### Dominio E: Punto de Venta (POS), Pagos Mixtos y Control de Caja
+### Dominio E: Punto de Venta (POS), Pagos Mixtos, Idempotencia y Control de Caja
+* **`idempotency_keys`** *(migración `002_idempotency_keys.sql`)*: PK compuesta `(clave, usuario_id, endpoint)` con `request_hash` (SHA-256) y `response_json` (`JSONB`) para garantizar idempotencia transaccional en `POST /ventas`.
 * **`turnos_caja`**: Control de apertura y cierre por terminal (`PC-1`, `PC-2`, `PC-3`) y operador.
 * **`ventas` y `detalle_ventas`**: Registro transaccional de operaciones minoristas/mayoristas. Almacena `costo_historico` y `promocion_id` en cada línea para preservar la rentabilidad exacta del momento de la venta.
 * **`pagos_venta`**: Permite dividir el cobro de una misma venta en múltiples medios de pago e incluye `referencia_posnet` para conciliar el cierre del Posnet único del local.
 * **`movimientos_caja`**: Registro de egresos operativos (`gasto_operativo` categorizado como `Energia_Frio`, `Flete`, `Insumos`, `Impuestos`), retiros de socios y cobros de cuenta corriente.
+
+---
+
+## 2.1. Migraciones Incrementales y Vistas BI (v1.5)
+
+* **`database/migrations/001_prod_hardening.sql`:** agrega `token_version`, índices únicos parciales (`uq_turno_abierto_terminal`, `uq_compras_factura_activa`, `uq_solicitud_pendiente_usuario_tipo`), restricciones `CHECK` (`-100 < margen < 100`, `peso_limpio_vendible_kg <= peso_bruto_factura_kg`, identificador obligatorio en `productos`, cierre consistente de turnos) y 15 índices sobre llaves foráneas.
+* **`database/migrations/002_idempotency_keys.sql`:** crea la tabla `idempotency_keys`.
+* **`database/views_analiticas.sql`:** vistas `vw_resumen_financiero_diario`, `vw_top_50_productos`, `vw_cuentas_por_cobrar` y `vw_balance_ingresos_vs_egresos` ajustadas a zona horaria `America/Argentina/Buenos_Aires`, separando resultado económico (devengado) y flujo de caja (percibido).
 
 ---
 

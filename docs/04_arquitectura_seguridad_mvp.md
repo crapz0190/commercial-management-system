@@ -1,4 +1,4 @@
-# Arquitectura de Seguridad y Control de Acceso — MVP v1.2
+# Arquitectura de Seguridad y Control de Acceso — v1.5
 
 **Proyecto:** Sistema de Gestión Comercial Polirubro (`commercial-management-system`)  
 **Alcance:** Operación local multi-terminal (`PC-1`, `PC-2`, `PC-3`) y despliegue web seguro  
@@ -32,8 +32,10 @@ Este documento asienta las incorporaciones de seguridad, trazabilidad y gobernan
 
 ## 3. Estándares de Seguridad en Aplicación e Infraestructura (Backend & Linux)
 
-1. **Criptografía de Credenciales:** Contraseñas almacenadas exclusivamente mediante **Argon2id** (estándar OWASP).
-2. **Sesiones Revocables y Rate Limiting:** Uso de tokens JWT de vida corta (15–30 min) con verificación de estado activo y limitación de intentos fallidos en `/auth/login` para mitigar ataques de fuerza bruta.
+1. **Criptografía de Credenciales:** Contraseñas almacenadas exclusivamente mediante **Argon2id** (`pwdlib`, sin fallback en texto plano) y verificación dummy (`verify_dummy_password`) para mitigar enumeración por tiempos en `/auth/login`.
+2. **Sesiones Revocables por `token_version` y Ocultamiento de Costos:** JWT de vida corta (30 min por defecto) validados contra `usuarios.token_version` (incrementado en cambios de clave y bajas lógicas). Los endpoints de catálogo/escaneo ocultan `costo_unitario_actual` y `margen_objetivo_pct` a `cajero` y a `admin` en `modo_vista="cajero"`.
+3. **Trazabilidad y Errores Estandarizados:** Respuestas de error bajo **RFC 9457** (`application/problem+json`) con header y campo `trace_id` (`X-Request-ID`), probes `/health/live` y `/health/ready`, y gestión de dependencias fijada con `uv` (`pyproject.toml` + `uv.lock`).
+4. **Acceso de Red Privada y Rate Limiting:** Para operación remota/multi-terminal se prevé **Tailscale Serve** (HTTPS privado en tailnet sin exponer el puerto `8000`) y *rate limiting* delante en proxy inverso (ej. Nginx `limit_req` sobre `/auth/login`) al pasar a producción.
 3. **Principio de Mínimo Privilegio en PostgreSQL:** La API FastAPI se conecta mediante un rol dedicado (`app_polirubro_user`) sin privilegios de superusuario ni permisos de `DROP`/`TRUNCATE`.
 4. **Endurecimiento del Servidor Debian 13 y Respaldos 3-2-1:**
    * Firewall `ufw` restringido a la subred local del comercio y SSH únicamente por llaves criptográficas.

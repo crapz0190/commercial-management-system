@@ -1,7 +1,7 @@
 # Minuta de Relevamiento y Alcance del MVP — Sistema de Gestión Comercial Polirubro
 
 **Fecha:** 13 de diciembre de 2026  
-**Versión:** 1.0 (Aprobada para Diseño de Base de Datos)  
+**Versión:** 1.5 (Actualizada con reglas comerciales v1.3 y hardening de producción)  
 **Stack Tecnológico Definido:** PostgreSQL (Motor de Datos) + Python (Backend API REST) + Entorno Servidor GNU/Linux (Debian).  
 
 ---
@@ -28,7 +28,7 @@
 
 ### RN-03: Esquema de Precios, Promociones y Medios de Pago
 * **Listas y Promociones:** Conviven precio unitario minorista, precio mayorista (por bulto/cajón o presentación específica) y promociones por volumen/combo (ej. *3x$X en bebidas*, *2kg de milanesa a $Y*).
-* **Condición financiera de promociones:** Las promociones por cantidad/combo son válidas **únicamente** si el pago total de la venta se realiza en **Efectivo** o **Transferencia**. Si el cliente abona con Débito, Crédito (1 cuota) o QR, o combina medios electrónicos, el sistema recalcula automáticamente los ítems a precio de lista unitario.
+* **Condición financiera de promociones (v1.3):** Las promociones por cantidad/combo y por porcentaje son válidas pagando en **Efectivo**, **Transferencia** o **Débito** (con descuentos vigentes de **15% / 10% / 10%** respectivamente sobre ítems elegibles sin promo). Si el cliente abona con Crédito (1 cuota) o QR, el sistema recalcula los ítems a precio de lista unitario. Los pagos mixtos prorratean el descuento sobre ítems elegibles.
 * **Comisiones financieras:** El margen de ganancia base absorberá el costo financiero de tarjetas (Débito ~0.8% + IVA / Crédito 1 cuota ~1.8% + IVA) para eliminar recargos en mostrador y habilitar cobros con QR sin pérdida de margen.
 * **Pagos combinados:** Permitidos en ventas a precio de lista (ej. Efectivo + Transferencia + Saldo Cuenta Corriente).
 
