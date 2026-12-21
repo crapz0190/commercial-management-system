@@ -1,7 +1,8 @@
 from typing import Annotated, Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.routers.auth import get_current_user, require_admin
+from app.core.dependencies import get_current_user, require_admin
 from app.schemas.productos import (
     LecturaEscaneoResponse,
     ProductoCreate,
@@ -36,7 +37,9 @@ def listar_productos(
     solo_activos: bool = Query(default=True),
     limite: int = Query(default=50, ge=1, le=200),
 ):
-    return productos_service.listar_productos(buscar=buscar, solo_activos=solo_activos, limite=limite)
+    return productos_service.listar_productos(
+        buscar=buscar, solo_activos=solo_activos, limite=limite
+    )
 
 
 @router.post("", response_model=ProductoResponse, status_code=status.HTTP_201_CREATED)
@@ -53,4 +56,3 @@ def actualizar_producto(producto_id: int, datos: ProductoUpdate, admin: AdminUse
         return productos_service.actualizar_producto(producto_id, datos, usuario_id=admin["id"])
     except productos_service.ProductoNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-

@@ -1,17 +1,24 @@
 from collections.abc import Generator
 from contextlib import contextmanager
+from typing import Any
+
 import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
+
 from app.config import settings
 
-# Pool de conexiones compartido entre las 3 terminales (PC-1, PC-2, PC-3)
+# Pool compartido entre las 3 terminales (PC-1, PC-2, PC-3)
 pool = ConnectionPool(
     conninfo=settings.database_url,
-    min_size=2,
-    max_size=10,
+    min_size=settings.db_pool_min_size,
+    max_size=settings.db_pool_max_size,
+    timeout=settings.db_pool_timeout,
+    max_idle=300.0,
+    max_lifetime=3600.0,
+    check=ConnectionPool.check_connection,
     kwargs={"row_factory": dict_row},
-    open=False,  # Se abre explícitamente en el lifespan de FastAPI
+    open=False,
 )
 
 
@@ -28,13 +35,10 @@ def close_pool() -> None:
 
 
 @contextmanager
-def get_db_cursor() -> Generator[psycopg.Cursor]:
+def get_db_cursor() -> Generator[psycopg.Cursor[dict[str, Any]]]:
     """
-    Obtiene una conexión del pool, inicia una transacción y provee un cursor
-    que devuelve filas como diccionarios.
-    Realiza COMMIT automático si no hay errores, o ROLLBACK ante excepciones.
+    Obtiene una conexión del pool, abre una transacción y entrega un cursor de diccionarios.
+    Realiza COMMIT automático ante éxito o ROLLBACK ante cualquier excepción.
     """
-    with pool.connection() as conn:
-        with conn.transaction():
-            with conn.cursor() as cur:
-                yield cur
+    with pool.connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        yield cur

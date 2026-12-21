@@ -1,7 +1,8 @@
 from typing import Annotated, Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.routers.auth import get_current_user, require_admin
+from app.core.dependencies import get_current_user, require_admin
 from app.schemas.caja_bi import (
     AperturaCajaRequest,
     ArqueoCierreResponse,
@@ -24,7 +25,9 @@ SlugVistaBI = Literal[
 ]
 
 
-@router.post("/caja/turnos/abrir", response_model=TurnoCajaResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/caja/turnos/abrir", response_model=TurnoCajaResponse, status_code=status.HTTP_201_CREATED
+)
 def abrir_turno_caja(datos: AperturaCajaRequest, user: CurrentUser):
     """Abre un turno operativo en PC-1, PC-2 o PC-3."""
     try:

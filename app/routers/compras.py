@@ -1,7 +1,8 @@
 from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.routers.auth import require_admin
+from app.core.dependencies import require_admin
 from app.schemas.compras import (
     CompraCreate,
     CompraResponse,

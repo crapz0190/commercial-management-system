@@ -1,7 +1,8 @@
 from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.routers.auth import get_current_user
+from app.core.dependencies import get_current_user
 from app.schemas.ventas import VentaCreate, VentaResponse
 from app.services import ventas_service
 
