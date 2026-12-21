@@ -5,14 +5,14 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 ---
 
 ## [1.5.0] - 2026-12-21
-### Added
+### Agregado
 - Migración de dependencias a `uv` + `pyproject.toml` + `uv.lock` (declarando `psycopg-pool`).
 - Migración `001_prod_hardening.sql` (`token_version`, índices únicos parciales y case-insensitive, `CHECK` de rangos y 15 índices FK).
 - Migración `002_idempotency_keys.sql` y soporte opcional de header `Idempotency-Key` en `POST /ventas` (`X-Idempotent-Replay: true`).
 - Manejo global de errores RFC 9457 (`application/problem+json`), trazabilidad `X-Request-ID`, `app/core/dependencies.py` y probes `/health/live` y `/health/ready`.
 - Suite `pytest` (unitarios, contratos HTTP, seguridad y tests de integración DB), GitHub Actions (`.github/workflows/ci.yml`), `Dockerfile`, `.dockerignore` y `docker-compose.yml`.
 
-### Changed
+### Modificado
 - Cálculo de precios en compras generales y desposte (HU-06) unificado a **margen sobre venta** (`Costo / (1 - m)`).
 - Vistas analíticas BI (`database/views_analiticas.sql`) ajustadas a `America/Argentina/Buenos_Aires` y separando devengado vs. percibido.
 - `app/core/security.py` sin fallback en texto plano, revocación JWT por `token_version` y mitigación de timing en login.
