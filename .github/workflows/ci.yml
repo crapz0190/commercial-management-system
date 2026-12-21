@@ -1,0 +1,60 @@
+name: CI Backend
+
+on:
+  push:
+    branches: [main, "refactor/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_test_password
+          POSTGRES_DB: gestion_comercial_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d gestion_comercial_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      APP_ENV: development
+      TEST_DATABASE_URL: postgresql://postgres:ci_test_password@localhost:5432/gestion_comercial_test
+      PGPASSWORD: ci_test_password
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Instalar dependencias desde uv.lock
+        run: uv sync --frozen --dev
+
+      - name: Ruff (lint)
+        run: uv run ruff check app/ tests/
+
+      - name: Mypy (tipado estático)
+        run: uv run mypy app/ tests/
+
+      - name: Aplicar esquema, migraciones y vistas BI
+        run: |
+          psql -h localhost -U postgres -d gestion_comercial_test -v ON_ERROR_STOP=1 \
+            -f database/schema.sql
+          psql -h localhost -U postgres -d gestion_comercial_test -v ON_ERROR_STOP=1 \
+            -f database/migrations/001_prod_hardening.sql
+          psql -h localhost -U postgres -d gestion_comercial_test -v ON_ERROR_STOP=1 \
+            -f database/views_analiticas.sql
+
+      - name: Pytest (unitarios, contratos y DB)
+        run: uv run pytest -v
