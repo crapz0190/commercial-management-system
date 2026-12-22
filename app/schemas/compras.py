@@ -37,6 +37,9 @@ class CompraCreate(BaseModel):
 
     @model_validator(mode="after")
     def validar_cuadre_factura(self) -> "CompraCreate":
+        ids = [item.producto_id for item in self.items]
+        if len(ids) != len(set(ids)):
+            raise ValueError("No repitas el mismo producto_id en items.")
         suma_items = sum(
             (item.cantidad * item.costo_unitario_facturado for item in self.items),
             Decimal("0.00"),
@@ -97,6 +100,13 @@ class LoteDesposteCreate(BaseModel):
     peso_bruto_factura_kg: Decimal = Field(..., gt=0)
     costo_total_lote: Decimal = Field(..., gt=0)
     cortes: list[CorteDesposteInput] = Field(..., min_length=1)
+
+    @model_validator(mode="after")
+    def validar_cortes_unicos(self) -> "LoteDesposteCreate":
+        ids = [c.producto_id for c in self.cortes]
+        if len(ids) != len(set(ids)):
+            raise ValueError("No repitas el mismo producto_id en cortes.")
+        return self
 
 
 class DetalleDesposteResponse(BaseModel):

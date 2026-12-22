@@ -184,6 +184,19 @@ def cambiar_estado_operador(
         if not actualizado:
             raise NotFoundError("Usuario no encontrado.", code="USER_NOT_FOUND")
 
+        if not activo:
+            cur.execute(
+                """
+                UPDATE solicitudes_seguridad
+                SET estado = 'expirada',
+                    token_hash = NULL,
+                    resuelto_en = COALESCE(resuelto_en, NOW())
+                WHERE usuario_id = %s
+                  AND estado IN ('pendiente_aprobacion', 'aprobada');
+                """,
+                (usuario_id,),
+            )
+
         accion = "REACTIVAR_OPERADOR" if activo else "BAJA_OPERADOR"
         registrar_auditoria(
             cur,
@@ -328,20 +341,21 @@ def restablecer_clave_con_token(
     ip_origen: str | None,
 ) -> dict[str, str]:
     token_hasheado = hash_token(token)
-    nueva_hash = hash_password(nueva_password)
     expirado = False
 
     with get_db_cursor() as cur:
         cur.execute(
             """
-            SELECT id, usuario_id, estado, expira_en
-            FROM solicitudes_seguridad
-            WHERE token_hash = %s FOR UPDATE;
+            SELECT s.id, s.usuario_id, s.estado, s.expira_en, u.activo
+            FROM solicitudes_seguridad s
+            JOIN usuarios u ON u.id = s.usuario_id
+            WHERE s.token_hash = %s
+            FOR UPDATE OF s;
             """,
             (token_hasheado,),
         )
         sol = cur.fetchone()
-        if not sol or sol["estado"] != "aprobada":
+        if not sol or sol["estado"] != "aprobada" or not sol["activo"]:
             raise BusinessRuleError("Token inválido o no aprobado.", code="RESET_TOKEN_INVALID")
 
         if sol["expira_en"] < datetime.now(UTC):
@@ -351,6 +365,7 @@ def restablecer_clave_con_token(
             )
             expirado = True
         else:
+            nueva_hash = hash_password(nueva_password)
             cur.execute(
                 """
                 UPDATE usuarios

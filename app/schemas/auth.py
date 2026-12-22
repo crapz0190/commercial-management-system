@@ -1,3 +1,4 @@
+import re
 from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
@@ -29,10 +30,23 @@ class CajeroCreateRequest(BaseModel):
     password_inicial: str = Field(..., min_length=8, max_length=128)
     rol: RolUsuario = "cajero"
 
-    @field_validator("nombre", "username")
+    @field_validator("nombre")
     @classmethod
-    def limpiar_texto(cls, v: str) -> str:
-        return v.strip()
+    def limpiar_nombre(cls, v: str) -> str:
+        limpio = v.strip()
+        if len(limpio) < 2:
+            raise ValueError("El nombre debe tener al menos 2 caracteres.")
+        return limpio
+
+    @field_validator("username")
+    @classmethod
+    def validar_username(cls, v: str) -> str:
+        limpio = v.strip()
+        if not re.fullmatch(r"[A-Za-z0-9._-]{3,50}", limpio):
+            raise ValueError(
+                "El username debe usar 3-50 caracteres [A-Za-z0-9._-]."
+            )
+        return limpio
 
 
 class EstadoUsuarioRequest(BaseModel):

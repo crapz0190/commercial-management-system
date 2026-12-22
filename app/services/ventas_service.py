@@ -9,6 +9,7 @@ from app.core.exceptions import (
     AppError,
     BusinessRuleError,
     ConflictError,
+    ForbiddenError,
     NotFoundError,
 )
 from app.core.security import registrar_auditoria
@@ -134,6 +135,8 @@ def registrar_venta(
     usuario_id: int,
     ip_origen: str | None = None,
     idempotency_key: str | None = None,
+    *,
+    es_admin: bool = False,
 ) -> tuple[dict[str, Any], bool]:
     items_agrupados = _agrupar_items(datos.items)
 
@@ -177,9 +180,13 @@ def registrar_venta(
                     )
                 return dict(existente["response_json"]), True
 
-        # 1. Validar turno abierto
+        # 1. Validar turno abierto, propiedad y bloqueo compartido contra cierre simultáneo
         cur.execute(
-            "SELECT id, terminal_id, estado FROM turnos_caja WHERE id = %s;",
+            """
+            SELECT id, terminal_id, usuario_id, estado
+            FROM turnos_caja
+            WHERE id = %s FOR SHARE;
+            """,
             (datos.turno_caja_id,),
         )
         turno = cur.fetchone()
@@ -187,6 +194,11 @@ def registrar_venta(
             raise NotFoundError(
                 f"Turno de caja id={datos.turno_caja_id} no encontrado.",
                 code="SHIFT_NOT_FOUND",
+            )
+        if not es_admin and turno["usuario_id"] != usuario_id:
+            raise ForbiddenError(
+                "No podés registrar ventas en un turno abierto por otro operador.",
+                code="SHIFT_OWNERSHIP_REQUIRED",
             )
         if turno["estado"] != "abierta":
             raise BusinessRuleError(

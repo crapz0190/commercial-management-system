@@ -58,6 +58,11 @@ class RequestIdMiddleware:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
                 headers["X-Request-ID"] = trace_id
+                headers.setdefault("X-Content-Type-Options", "nosniff")
+                headers.setdefault("X-Frame-Options", "DENY")
+                headers.setdefault("Referrer-Policy", "no-referrer")
+                if scope.get("path", "").startswith("/auth"):
+                    headers["Cache-Control"] = "no-store"
             await send(message)
 
         try:
@@ -75,11 +80,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     close_pool()
 
 
+_es_prod = settings.app_env == "production"
 app = FastAPI(
     title="API Sistema de Gestión Comercial Polirubro",
     description="Backend multi-terminal para almacén, carnicería, promociones y analítica BI.",
-    version="1.5.0",
+    version="1.5.1",
     lifespan=lifespan,
+    docs_url=None if _es_prod else "/docs",
+    redoc_url=None if _es_prod else "/redoc",
+    openapi_url=None if _es_prod else "/openapi.json",
 )
 
 register_exception_handlers(app)
@@ -89,8 +98,9 @@ if settings.cors_origins:
         CORSMiddleware,
         allow_origins=settings.cors_origins,
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-ID"],
+        expose_headers=["X-Request-ID", "X-Idempotent-Replay"],
     )
 
 app.include_router(auth.router)
@@ -110,9 +120,9 @@ def verificar_liveness():
 def verificar_readiness():
     """Probe de disponibilidad: valida conectividad real con PostgreSQL vía pool."""
     with get_db_cursor() as cur:
-        cur.execute("SELECT current_database() AS db, NOW() AS hora_servidor;")
-        estado = cur.fetchone()
-    return {"status": "ready", "database": estado}
+        cur.execute("SELECT 1;")
+        cur.fetchone()
+    return {"status": "ready"}
 
 
 @app.get("/health", tags=["Sistema"], deprecated=True)

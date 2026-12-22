@@ -49,6 +49,7 @@ def cerrar_turno_caja(
         datos,
         usuario_id=user["id"],
         ip_origen=request.client.host if request.client else None,
+        es_admin=user["rol"] == "admin",
     )
 
 

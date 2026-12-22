@@ -50,6 +50,10 @@ class Settings(BaseSettings):
                     "JWT_SECRET_KEY debe tener al menos 32 caracteres aleatorios "
                     "y no puede usar el valor por defecto en staging/production."
                 )
+            if "*" in self.cors_origins:
+                raise ValueError(
+                    "CORS_ORIGINS no puede incluir '*' en staging/production."
+                )
         return self
 
     @property

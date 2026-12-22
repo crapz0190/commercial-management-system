@@ -36,6 +36,7 @@ def crear_venta(
         usuario_id=user["id"],
         ip_origen=request.client.host if request.client else None,
         idempotency_key=clave_limpia,
+        es_admin=user["rol"] == "admin",
     )
     if replayed:
         response.headers["X-Idempotent-Replay"] = "true"

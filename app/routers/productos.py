@@ -47,7 +47,7 @@ def listar_productos(
     """Lista el catálogo ocultando costos y márgenes a cajeros o modo vista cajero."""
     return productos_service.listar_productos(
         buscar=buscar,
-        solo_activos=solo_activos,
+        solo_activos=solo_activos if user["rol"] == "admin" else True,
         limite=limite,
         incluir_costos=_puede_ver_costos(user),
     )

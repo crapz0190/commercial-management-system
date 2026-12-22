@@ -5,7 +5,13 @@ import psycopg
 from psycopg import errors as pg_errors
 from psycopg import sql
 
-from app.core.exceptions import AppError, BusinessRuleError, ConflictError, NotFoundError
+from app.core.exceptions import (
+    AppError,
+    BusinessRuleError,
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+)
 from app.core.security import registrar_auditoria
 from app.database import get_db_cursor
 from app.schemas.caja_bi import AperturaCajaRequest, CierreCajaRequest
@@ -77,11 +83,13 @@ def cerrar_turno(
     datos: CierreCajaRequest,
     usuario_id: int,
     ip_origen: str | None = None,
+    *,
+    es_admin: bool = False,
 ) -> dict[str, Any]:
     with get_db_cursor() as cur:
         cur.execute(
             """
-            SELECT id, terminal_id, monto_inicial_efectivo, estado
+            SELECT id, terminal_id, usuario_id, monto_inicial_efectivo, estado
             FROM turnos_caja
             WHERE id = %s FOR UPDATE;
             """,
@@ -92,6 +100,11 @@ def cerrar_turno(
             raise NotFoundError(
                 f"Turno de caja id={turno_id} no encontrado.",
                 code="SHIFT_NOT_FOUND",
+            )
+        if not es_admin and turno["usuario_id"] != usuario_id:
+            raise ForbiddenError(
+                "Solo el operador del turno o un Administrador puede cerrarlo.",
+                code="SHIFT_OWNERSHIP_REQUIRED",
             )
         if turno["estado"] != "abierta":
             raise ConflictError(
