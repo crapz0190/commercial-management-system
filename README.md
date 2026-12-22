@@ -1,4 +1,4 @@
-# Commercial Management System (Backend API v1.8.0)
+# Sistema de Gestión Comercial (Backend API v1.8.0)
 
 Backend API REST multi-terminal desarrollado con **FastAPI** y **PostgreSQL 15+** para la gestión operativa de un comercio polirubro (almacén, bebidas, carnicería/desposte, verdulería, fiambrería, cuentas corrientes y analítica BI).
 

@@ -44,6 +44,10 @@ class Settings(BaseSettings):
         if self.db_pool_max_size < self.db_pool_min_size:
             raise ValueError("DB_POOL_MAX_SIZE debe ser mayor o igual que DB_POOL_MIN_SIZE.")
         if self.app_env in ("staging", "production"):
+            if not self.db_password.get_secret_value().strip():
+                raise ValueError(
+                    "DB_PASSWORD no puede estar vacío en staging/production."
+                )
             secreto = self.jwt_secret_key.get_secret_value()
             if secreto == _DEFAULT_DEV_JWT_SECRET or len(secreto) < 32:
                 raise ValueError(
