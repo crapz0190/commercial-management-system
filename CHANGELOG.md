@@ -4,6 +4,16 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 
 ---
 
+## [1.6.0] - 2026-12-22
+### Agregado
+- **Listados paginados y detalle de operaciones:** `GET /ventas`, `GET /ventas/{venta_id}`, `GET /compras`, `GET /compras/{compra_id}`, `GET /compras/desposte` y `GET /compras/desposte/{lote_id}`, con orden determinístico, filtros *SARGable* de fechas, RBAC por operador en ventas y ocultamiento de `costo_historico` en `modo_vista="cajero"`.
+- **Anulación transaccional con auditoría:** `POST /ventas/{venta_id}/anular` y `POST /compras/{compra_id}/anular` (solo `AdminUser`), con bloqueo `FOR UPDATE` ordenado por `id`, reversión/descuento de `stock_actual`, validación de stock disponible en compras y registro en `logs_auditoria`.
+- **Migración `database/migrations/003_listados_indices.sql`:** índices compuestos en `ventas`, `compras` y `lotes_desposte`, integrada también en `.github/workflows/ci.yml`.
+- **Tests RBAC e integración PostgreSQL:** contratos de autorización para `/anular` en `tests/test_api_contracts.py` y pruebas reales de listados paginados y manejo de `NotFoundError` en `tests/test_db_integration.py`.
+
+### Modificado
+- **Versión de la API (`app/main.py`):** actualizada a `1.6.0`.
+
 ## [1.5.1] - 2026-12-22
 ### Corregido
 - **Autorización y concurrencia en turnos (BOLA/IDOR):** `POST /ventas` ahora bloquea el turno con `FOR SHARE` y exige propiedad del operador (salvo `admin`); `POST /caja/turnos/{turno_id}/cerrar` también valida propiedad o rol `admin`.

@@ -84,7 +84,7 @@ _es_prod = settings.app_env == "production"
 app = FastAPI(
     title="API Sistema de Gestión Comercial Polirubro",
     description="Backend multi-terminal para almacén, carnicería, promociones y analítica BI.",
-    version="1.5.1",
+    version="1.6.0",
     lifespan=lifespan,
     docs_url=None if _es_prod else "/docs",
     redoc_url=None if _es_prod else "/redoc",

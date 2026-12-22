@@ -210,3 +210,22 @@ class LotesDespostePageResponse(BaseModel):
     limit: int
     offset: int
     has_more: bool
+
+class CompraAnularRequest(BaseModel):
+    motivo: str = Field(..., min_length=5, max_length=250)
+
+    @field_validator("motivo")
+    @classmethod
+    def limpiar_motivo(cls, v: str) -> str:
+        limpio = v.strip()
+        if len(limpio) < 5:
+            raise ValueError("El motivo debe tener al menos 5 caracteres.")
+        return limpio
+
+
+class CompraAnularResponse(BaseModel):
+    id: int
+    estado: EstadoCompra
+    anulada_por: int
+    motivo_anulacion: str
+    stock_descontado_items: int

@@ -775,3 +775,91 @@ def obtener_venta_detalle(
         "items": items,
         "pagos": pagos,
     }
+
+def anular_venta(
+    venta_id: int,
+    motivo: str,
+    *,
+    usuario_id: int,
+    ip_origen: str | None = None,
+) -> dict[str, Any]:
+    """Anula una venta completada, revierte stock y audita la operación (solo Admin)."""
+    with get_db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, estado, total_venta
+            FROM ventas
+            WHERE id = %s
+            FOR UPDATE;
+            """,
+            (venta_id,),
+        )
+        venta = cur.fetchone()
+        if not venta:
+            raise NotFoundError(
+                f"Venta id={venta_id} no encontrada.",
+                code="SALE_NOT_FOUND",
+            )
+        if venta["estado"] == "anulada":
+            raise ConflictError(
+                f"La venta id={venta_id} ya se encuentra anulada.",
+                code="SALE_ALREADY_VOIDED",
+            )
+
+        cur.execute(
+            """
+            SELECT producto_id, SUM(cantidad) AS cantidad_total
+            FROM detalle_ventas
+            WHERE venta_id = %s
+            GROUP BY producto_id
+            ORDER BY producto_id ASC;
+            """,
+            (venta_id,),
+        )
+        lineas = cur.fetchall()
+
+        if lineas:
+            ids = [int(linea["producto_id"]) for linea in lineas]
+            cur.execute(
+                "SELECT id FROM productos WHERE id = ANY(%s) ORDER BY id ASC FOR UPDATE;",
+                (ids,),
+            )
+            for linea in lineas:
+                cur.execute(
+                    """
+                    UPDATE productos
+                    SET stock_actual = stock_actual + %s,
+                        actualizado_en = NOW()
+                    WHERE id = %s;
+                    """,
+                    (linea["cantidad_total"], linea["producto_id"]),
+                )
+
+        cur.execute(
+            "UPDATE ventas SET estado = 'anulada' WHERE id = %s;",
+            (venta_id,),
+        )
+
+        registrar_auditoria(
+            cur,
+            usuario_id=usuario_id,
+            accion="ANULAR_VENTA",
+            tabla_afectada="ventas",
+            registro_id=venta_id,
+            detalle={
+                "estado_anterior": venta["estado"],
+                "estado_nuevo": "anulada",
+                "total_venta": str(venta["total_venta"]),
+                "motivo": motivo,
+                "items_revertidos": len(lineas),
+            },
+            ip_origen=ip_origen,
+        )
+
+    return {
+        "id": venta_id,
+        "estado": "anulada",
+        "motivo": motivo,
+        "stock_revertido_items": len(lineas),
+        "anulada_por": usuario_id,
+    }

@@ -4,10 +4,12 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Header, Path, Query, Request, Response, status
 
-from app.core.dependencies import CurrentUser
+from app.core.dependencies import AdminUser, CurrentUser
 from app.core.exceptions import BusinessRuleError
 from app.schemas.ventas import (
     EstadoVenta,
+    VentaAnularRequest,
+    VentaAnularResponse,
     VentaCreate,
     VentaDetalleAdminResponse,
     VentaDetallePublicResponse,
@@ -103,3 +105,19 @@ def crear_venta(
     if replayed:
         response.headers["X-Idempotent-Replay"] = "true"
     return resultado
+
+
+@router.post("/{venta_id}/anular", response_model=VentaAnularResponse)
+def anular_venta(
+    venta_id: Annotated[int, Path(gt=0)],
+    datos: VentaAnularRequest,
+    request: Request,
+    admin: AdminUser,
+):
+    """Anula una venta completada, revierte el stock y deja registro de auditoría (solo Admin)."""
+    return ventas_service.anular_venta(
+        venta_id,
+        datos.motivo,
+        usuario_id=admin["id"],
+        ip_origen=request.client.host if request.client else None,
+    )

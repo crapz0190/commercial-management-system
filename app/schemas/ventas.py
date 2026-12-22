@@ -145,3 +145,22 @@ class VentaDetallePublicResponse(_VentaDetalleBase):
 
 class VentaDetalleAdminResponse(_VentaDetalleBase):
     items: list[LineaVentaDetalleAdminResponse]
+
+class VentaAnularRequest(BaseModel):
+    motivo: str = Field(..., min_length=5, max_length=250)
+
+    @field_validator("motivo")
+    @classmethod
+    def limpiar_motivo(cls, v: str) -> str:
+        limpio = v.strip()
+        if len(limpio) < 5:
+            raise ValueError("El motivo debe tener al menos 5 caracteres.")
+        return limpio
+
+
+class VentaAnularResponse(BaseModel):
+    id: int
+    estado: EstadoVenta
+    motivo: str
+    stock_revertido_items: int
+    anulada_por: int

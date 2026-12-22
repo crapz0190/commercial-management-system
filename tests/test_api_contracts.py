@@ -354,3 +354,29 @@ def test_listados_validan_paginacion_y_ids_invalidos() -> None:
         assert client.get("/compras/0").status_code == 422
     finally:
         app.dependency_overrides.clear()
+
+
+def test_anular_venta_y_compra_requieren_admin() -> None:
+    from app.core.dependencies import get_current_user
+
+    paths = app.openapi()["paths"]
+    assert "/ventas/{venta_id}/anular" in paths
+    assert "/compras/{compra_id}/anular" in paths
+
+    assert client.post("/ventas/1/anular", json={"motivo": "Error de cobro"}).status_code == 401
+    assert client.post("/compras/1/anular", json={"motivo": "Factura duplicada"}).status_code == 401
+
+    app.dependency_overrides[get_current_user] = lambda: {
+        "id": 2,
+        "rol": "cajero",
+        "modo_vista": "cajero",
+    }
+    try:
+        resp_v = client.post("/ventas/1/anular", json={"motivo": "Error de cobro"})
+        resp_c = client.post("/compras/1/anular", json={"motivo": "Factura duplicada"})
+        assert resp_v.status_code == 403
+        assert resp_v.json()["code"] == "ADMIN_REQUIRED"
+        assert resp_c.status_code == 403
+        assert resp_c.json()["code"] == "ADMIN_REQUIRED"
+    finally:
+        app.dependency_overrides.clear()

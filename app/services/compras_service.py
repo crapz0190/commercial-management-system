@@ -659,3 +659,114 @@ def obtener_lote_desposte_detalle(lote_id: int) -> dict[str, Any]:
         cortes = cur.fetchall()
 
     return {**lote, "cantidad_cortes": len(cortes), "cortes": cortes}
+
+def anular_compra(
+    compra_id: int,
+    motivo: str,
+    *,
+    usuario_id: int,
+    ip_origen: str | None = None,
+) -> dict[str, Any]:
+    """Anula una compra activa, descuenta stock si alcanza y audita la operación."""
+    with get_db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, estado, total_factura
+            FROM compras
+            WHERE id = %s
+            FOR UPDATE;
+            """,
+            (compra_id,),
+        )
+        compra = cur.fetchone()
+        if not compra:
+            raise NotFoundError(
+                f"Compra id={compra_id} no encontrada.",
+                code="PURCHASE_NOT_FOUND",
+            )
+        if compra["estado"] == "anulada":
+            raise ConflictError(
+                f"La compra id={compra_id} ya se encuentra anulada.",
+                code="PURCHASE_ALREADY_VOIDED",
+            )
+
+        cur.execute(
+            """
+            SELECT producto_id, SUM(cantidad) AS cantidad_total
+            FROM detalle_compras
+            WHERE compra_id = %s
+            GROUP BY producto_id
+            ORDER BY producto_id ASC;
+            """,
+            (compra_id,),
+        )
+        lineas = cur.fetchall()
+
+        if lineas:
+            ids = [int(linea["producto_id"]) for linea in lineas]
+            cur.execute(
+                """
+                SELECT id, nombre, stock_actual
+                FROM productos
+                WHERE id = ANY(%s)
+                ORDER BY id ASC
+                FOR UPDATE;
+                """,
+                (ids,),
+            )
+            stocks = {int(row["id"]): row for row in cur.fetchall()}
+
+            for linea in lineas:
+                pid = int(linea["producto_id"])
+                prod = stocks[pid]
+                if prod["stock_actual"] < linea["cantidad_total"]:
+                    raise BusinessRuleError(
+                        f"Stock insuficiente en '{prod['nombre']}' para anular la compra.",
+                        code="INSUFFICIENT_STOCK_TO_VOID",
+                    )
+
+            for linea in lineas:
+                cur.execute(
+                    """
+                    UPDATE productos
+                    SET stock_actual = stock_actual - %s,
+                        actualizado_en = NOW()
+                    WHERE id = %s;
+                    """,
+                    (linea["cantidad_total"], linea["producto_id"]),
+                )
+
+        cur.execute(
+            """
+            UPDATE compras
+            SET estado = 'anulada',
+                anulada_por = %s,
+                motivo_anulacion = %s
+            WHERE id = %s;
+            """,
+            (usuario_id, motivo, compra_id),
+        )
+
+        registrar_auditoria(
+            cur,
+            usuario_id=usuario_id,
+            accion="ANULAR_COMPRA",
+            tabla_afectada="compras",
+            registro_id=compra_id,
+            detalle={
+                "estado_anterior": compra["estado"],
+                "estado_nuevo": "anulada",
+                "total_factura": str(compra["total_factura"]),
+                "motivo": motivo,
+                "items_revertidos": len(lineas),
+            },
+            ip_origen=ip_origen,
+        )
+
+    return {
+        "id": compra_id,
+        "estado": "anulada",
+        "anulada_por": usuario_id,
+        "motivo_anulacion": motivo,
+        "stock_descontado_items": len(lineas),
+    }

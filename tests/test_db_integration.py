@@ -158,3 +158,42 @@ def test_idempotency_keys_pk_compuesta(
                 """,
                 (user_id, req_hash),
             )
+
+
+def test_listados_paginados_en_postgres() -> None:
+    import os
+
+    import pytest
+
+    if not os.getenv("TEST_DATABASE_URL"):
+        pytest.skip("TEST_DATABASE_URL no definida; omitiendo tests de integración PostgreSQL.")
+
+    from app.services import compras_service, ventas_service
+
+    ventas = ventas_service.listar_ventas(solicitante_id=1, es_admin=True, limit=10, offset=0)
+    assert set(ventas.keys()) == {"items", "total", "limit", "offset", "has_more"}
+    assert ventas["limit"] == 10
+    assert ventas["offset"] == 0
+
+    compras = compras_service.listar_compras(limit=10, offset=0)
+    assert set(compras.keys()) == {"items", "total", "limit", "offset", "has_more"}
+    assert compras["limit"] == 10
+    assert compras["offset"] == 0
+
+
+def test_anular_ids_inexistentes_devuelven_not_found() -> None:
+    import os
+
+    import pytest
+
+    if not os.getenv("TEST_DATABASE_URL"):
+        pytest.skip("TEST_DATABASE_URL no definida; omitiendo tests de integración PostgreSQL.")
+
+    from app.core.exceptions import NotFoundError
+    from app.services import compras_service, ventas_service
+
+    with pytest.raises(NotFoundError):
+        ventas_service.anular_venta(99999999, "Motivo de prueba", usuario_id=1)
+
+    with pytest.raises(NotFoundError):
+        compras_service.anular_compra(99999999, "Motivo de prueba", usuario_id=1)

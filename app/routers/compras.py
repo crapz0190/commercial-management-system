@@ -5,6 +5,8 @@ from fastapi import APIRouter, Path, Query, Request, status
 
 from app.core.dependencies import AdminUser
 from app.schemas.compras import (
+    CompraAnularRequest,
+    CompraAnularResponse,
     CompraCreate,
     CompraDetalleResponse,
     CompraResponse,
@@ -100,3 +102,19 @@ def obtener_compra(
 ):
     """Obtiene el detalle fiscal y los ítems de una compra (solo Admin)."""
     return compras_service.obtener_compra_detalle(compra_id)
+
+
+@router.post("/{compra_id}/anular", response_model=CompraAnularResponse)
+def anular_compra(
+    compra_id: Annotated[int, Path(gt=0)],
+    datos: CompraAnularRequest,
+    request: Request,
+    admin: AdminUser,
+):
+    """Anula una compra activa, descuenta stock y deja registro de auditoría (solo Admin)."""
+    return compras_service.anular_compra(
+        compra_id,
+        datos.motivo,
+        usuario_id=admin["id"],
+        ip_origen=request.client.host if request.client else None,
+    )
