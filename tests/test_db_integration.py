@@ -189,6 +189,8 @@ def service_pool(monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
 def test_listados_paginados_en_postgres() -> None:
     from app.services import compras_service, ventas_service
 
+    # Con es_admin=True no filtra por usuario_id; si en el futuro se agrega
+    # validación de existencia del solicitante, conviene crear uno en un fixture.
     ventas = ventas_service.listar_ventas(solicitante_id=1, es_admin=True, limit=10, offset=0)
     assert set(ventas.keys()) == {"items", "total", "limit", "offset", "has_more"}
     assert ventas["limit"] == 10

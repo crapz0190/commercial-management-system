@@ -41,3 +41,17 @@ Este documento asienta las incorporaciones de seguridad, trazabilidad y gobernan
    * Firewall `ufw` restringido a la subred local del comercio y SSH únicamente por llaves criptográficas.
    * Exposición web externa mediante proxy inverso con certificados TLS/HTTPS automáticos (Caddy o Cloudflare Tunnel).
    * Tareas programadas (`cron`) ejecutando `pg_dump` nocturno comprimido, cifrado y replicado fuera del servidor físico.
+
+
+---
+
+### `docs/04_arquitectura_seguridad_mvp.md` (con la numeración corregida)
+
+En la sección `## 3. Estándares de Seguridad en Aplicación e Infraestructura (Backend & Linux)`, solo tenés que cambiar los dos últimos números de `3.` y `4.` a `5.` y `6.`:
+
+```markdown
+5. **Principio de Mínimo Privilegio en PostgreSQL:** La API FastAPI se conecta mediante un rol dedicado (`app_polirubro_user`) sin privilegios de superusuario ni permisos de `DROP`/`TRUNCATE`.
+6. **Endurecimiento del Servidor Debian 13 y Respaldos 3-2-1:**
+   * Firewall `ufw` restringido a la subred local del comercio y SSH únicamente por llaves criptográficas.
+   * Exposición web externa mediante proxy inverso con certificados TLS/HTTPS automáticos (Caddy o Cloudflare Tunnel).
+   * Tareas programadas (`cron`) ejecutando `pg_dump` nocturno comprimido, cifrado y replicado fuera del servidor físico.

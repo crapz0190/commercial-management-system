@@ -2,9 +2,12 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 TerminalID = Literal["PC-1", "PC-2", "PC-3"]
+TipoMovimientoCajaManual = Literal["gasto_operativo", "retiro_dueno"]
+MedioPagoCaja = Literal["efectivo", "transferencia", "debito", "credito_1_cuota", "qr"]
+EstadoMovimientoCaja = Literal["activa", "anulada"]
 
 
 class AperturaCajaRequest(BaseModel):
@@ -20,6 +23,7 @@ class TurnoCajaResponse(BaseModel):
     id: int
     terminal_id: TerminalID
     usuario_id: int
+    usuario_username: str | None = None
     fecha_apertura: datetime
     monto_inicial_efectivo: Decimal
     fecha_cierre: datetime | None = None
@@ -27,6 +31,88 @@ class TurnoCajaResponse(BaseModel):
     estado: str
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class TurnoActualResponse(TurnoCajaResponse):
+    ventas_efectivo: Decimal
+    gastos_y_retiros_efectivo: Decimal
+    cobros_fiado_efectivo: Decimal
+    efectivo_esperado: Decimal
+
+
+class TurnosCajaListadoResponse(BaseModel):
+    items: list[TurnoCajaResponse]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
+
+
+class MovimientoCajaCreate(BaseModel):
+    turno_caja_id: int = Field(..., gt=0)
+    tipo_movimiento: TipoMovimientoCajaManual
+    categoria_gasto: str | None = Field(default=None, max_length=50)
+    descripcion: str = Field(..., min_length=3, max_length=200)
+    medio_pago: MedioPagoCaja = "efectivo"
+    monto: Decimal = Field(..., gt=0, max_digits=12, decimal_places=2)
+
+    @field_validator("categoria_gasto")
+    @classmethod
+    def normalizar_categoria(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        limpio = v.strip()
+        return limpio or None
+
+    @field_validator("descripcion")
+    @classmethod
+    def validar_descripcion(cls, v: str) -> str:
+        limpio = v.strip()
+        if len(limpio) < 3:
+            raise ValueError("La descripción debe tener al menos 3 caracteres.")
+        return limpio
+
+
+class MovimientoCajaAnularRequest(BaseModel):
+    motivo: str = Field(..., min_length=5, max_length=250)
+
+    @field_validator("motivo")
+    @classmethod
+    def validar_motivo(cls, v: str) -> str:
+        limpio = v.strip()
+        if len(limpio) < 5:
+            raise ValueError("El motivo debe tener al menos 5 caracteres.")
+        return limpio
+
+
+class MovimientoCajaResponse(BaseModel):
+    id: int
+    turno_caja_id: int
+    terminal_id: str | None = None
+    usuario_id: int
+    usuario_username: str | None = None
+    tipo_movimiento: str
+    categoria_gasto: str | None = None
+    descripcion: str
+    medio_pago: str
+    monto: Decimal
+    comision_pct_aplicada: Decimal
+    estado: EstadoMovimientoCaja
+    movimiento_cuenta_id: int | None = None
+    anulada_por: int | None = None
+    anulada_en: datetime | None = None
+    motivo_anulacion: str | None = None
+    fecha_hora: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class MovimientosCajaListadoResponse(BaseModel):
+    items: list[MovimientoCajaResponse]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
 
 
 class ArqueoCierreResponse(BaseModel):
