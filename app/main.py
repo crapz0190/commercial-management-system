@@ -12,7 +12,16 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.config import settings
 from app.core.exception_handlers import register_exception_handlers, request_id_ctx
 from app.database import close_pool, get_db_cursor, open_pool
-from app.routers import auth, caja_bi, compras, productos, ventas
+from app.routers import (
+    auth,
+    caja_bi,
+    catalogo_extra,
+    clientes,
+    compras,
+    operacion,
+    productos,
+    ventas,
+)
 
 _SAFE_TRACE_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
@@ -84,7 +93,7 @@ _es_prod = settings.app_env == "production"
 app = FastAPI(
     title="API Sistema de Gestión Comercial Polirubro",
     description="Backend multi-terminal para almacén, carnicería, promociones y analítica BI.",
-    version="1.7.0",
+    version="1.8.0",
     lifespan=lifespan,
     docs_url=None if _es_prod else "/docs",
     redoc_url=None if _es_prod else "/redoc",
@@ -108,6 +117,9 @@ app.include_router(productos.router)
 app.include_router(ventas.router)
 app.include_router(compras.router)
 app.include_router(caja_bi.router)
+app.include_router(catalogo_extra.router)
+app.include_router(clientes.router)
+app.include_router(operacion.router)
 
 
 @app.get("/health/live", tags=["Sistema"])

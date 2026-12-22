@@ -1,0 +1,162 @@
+from decimal import Decimal
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from app.core.dependencies import get_current_user
+from app.main import app
+from app.schemas.caja_bi import MovimientoCajaCreate
+from app.schemas.catalogo_extra import (
+    CategoriaUpdate,
+    DetallePromocionInput,
+    MedioPagoPublicResponse,
+    PromocionCreate,
+)
+from app.schemas.clientes import ClienteUpdate
+from app.schemas.operacion import AjusteStockCreate
+
+
+def _fake_user(rol: str, modo_vista: str | None = None) -> dict:
+    return {
+        "id": 99 if rol == "cajero" else 1,
+        "nombre": "Test User",
+        "username": "test_cajero" if rol == "cajero" else "test_admin",
+        "email": "test@local.dev",
+        "rol": rol,
+        "activo": True,
+        "token_version": 0,
+        "modo_vista": modo_vista or rol,
+    }
+
+
+def test_v180_rutas_en_openapi():
+    paths = app.openapi()["paths"]
+    esperadas = {
+        "/categorias": {"get", "post"},
+        "/categorias/{categoria_id}": {"patch"},
+        "/proveedores": {"get", "post"},
+        "/proveedores/{proveedor_id}": {"patch"},
+        "/medios-pago": {"get"},
+        "/medios-pago/{medio_pago}": {"patch"},
+        "/promociones": {"get", "post"},
+        "/promociones/{promocion_id}": {"patch"},
+        "/clientes": {"get", "post"},
+        "/clientes/{cliente_id}": {"get", "patch"},
+        "/clientes/{cliente_id}/movimientos": {"get"},
+        "/clientes/{cliente_id}/abonos": {"post"},
+        "/ajustes-stock": {"get", "post"},
+        "/productos/{producto_id}/historial-precios": {"get"},
+        "/auditoria": {"get"},
+        "/caja/turnos": {"get"},
+        "/caja/turnos/actual": {"get"},
+        "/caja/movimientos": {"get", "post"},
+        "/caja/movimientos/{movimiento_id}/anular": {"post"},
+    }
+    for ruta, metodos in esperadas.items():
+        assert ruta in paths, f"Falta ruta {ruta} en OpenAPI"
+        assert metodos.issubset(set(paths[ruta].keys())), f"Faltan métodos en {ruta}"
+
+
+def test_v180_rutas_sin_token_devuelven_401():
+    client = TestClient(app)
+    casos = [
+        ("GET", "/categorias"),
+        ("GET", "/proveedores"),
+        ("GET", "/medios-pago"),
+        ("GET", "/promociones"),
+        ("GET", "/clientes"),
+        ("GET", "/clientes/1/movimientos"),
+        ("GET", "/ajustes-stock"),
+        ("GET", "/productos/1/historial-precios"),
+        ("GET", "/auditoria"),
+        ("GET", "/caja/turnos"),
+        ("GET", "/caja/turnos/actual"),
+        ("GET", "/caja/movimientos"),
+    ]
+    for method, url in casos:
+        resp = client.request(method, url)
+        assert resp.status_code == 401, f"{method} {url} devolvió {resp.status_code}"
+
+
+def test_v180_cajero_bloqueado_en_rutas_admin():
+    app.dependency_overrides[get_current_user] = lambda: _fake_user("cajero")
+    try:
+        client = TestClient(app)
+        admin_only = [
+            ("POST", "/categorias", {"nombre": "Bebidas", "margen_default_pct": 30}),
+            ("GET", "/proveedores", None),
+            ("POST", "/proveedores", {"razon_social": "Dist Sur"}),
+            ("PATCH", "/medios-pago/efectivo", {"activo": True}),
+            ("POST", "/clientes", {"nombre": "Juan Perez"}),
+            ("GET", "/ajustes-stock", None),
+            (
+                "POST",
+                "/ajustes-stock",
+                {"producto_id": 1, "motivo": "rotura", "cantidad_ajuste": -1},
+            ),
+            ("GET", "/productos/1/historial-precios", None),
+            ("GET", "/auditoria", None),
+            ("GET", "/caja/turnos?usuario_id=1", None),
+            (
+                "POST",
+                "/caja/movimientos",
+                {
+                    "turno_caja_id": 1,
+                    "tipo_movimiento": "retiro_dueno",
+                    "descripcion": "Retiro caja",
+                    "monto": 1000,
+                },
+            ),
+            ("POST", "/caja/movimientos/1/anular", {"motivo": "Error de carga"}),
+        ]
+        for method, url, payload in admin_only:
+            resp = client.request(method, url, json=payload)
+            assert resp.status_code == 403, f"{method} {url} devolvió {resp.status_code}"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_v180_validaciones_pydantic():
+    assert "comision_bancaria_pct" not in MedioPagoPublicResponse.model_fields
+    assert "dias_acreditacion" not in MedioPagoPublicResponse.model_fields
+
+    with pytest.raises(ValidationError):
+        PromocionCreate(
+            nombre="Promo rota",
+            tipo_promo="cantidad_mismo_producto",
+            precio_promocional_total=Decimal("1000.00"),
+            descuento_porcentaje=Decimal("10.00"),
+            detalles=[DetallePromocionInput(producto_id=1, cantidad_requerida=Decimal("2"))],
+        )
+
+    with pytest.raises(ValidationError):
+        PromocionCreate(
+            nombre="Promo duplicada",
+            tipo_promo="descuento_porcentaje",
+            descuento_porcentaje=Decimal("15.00"),
+            detalles=[
+                DetallePromocionInput(producto_id=1, cantidad_requerida=Decimal("1")),
+                DetallePromocionInput(producto_id=1, cantidad_requerida=Decimal("2")),
+            ],
+        )
+
+    with pytest.raises(ValidationError):
+        AjusteStockCreate(producto_id=1, motivo="rotura", cantidad_ajuste=Decimal("1"))
+
+    with pytest.raises(ValidationError):
+        AjusteStockCreate(producto_id=1, motivo="conteo_fisico", cantidad_ajuste=Decimal("0"))
+
+    with pytest.raises(ValidationError):
+        MovimientoCajaCreate(
+            turno_caja_id=1,
+            tipo_movimiento="cobro_fiado",  # type: ignore[arg-type]
+            descripcion="No manual",
+            monto=Decimal("500.00"),
+        )
+
+    with pytest.raises(ValidationError):
+        CategoriaUpdate(nombre=None)
+
+    with pytest.raises(ValidationError):
+        ClienteUpdate(limite_credito=None)

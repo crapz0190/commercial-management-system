@@ -3,6 +3,21 @@
 Todos los cambios relevantes en la arquitectura, base de datos, lógica de negocio y analítica de este proyecto se documentan en este archivo siguiendo el formato [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).
 
 ---
+## [1.8.0] - 2026-12-22
+
+### Agregado
+- **Catálogo extra (`catalogo_extra`):** `GET/POST/PATCH` para `/categorias`, `/proveedores` (solo Admin), `/promociones` (`cantidad_mismo_producto` y `descuento_porcentaje`) y `/medios-pago` (oculta `comision_bancaria_pct` y `dias_acreditacion` fuera de rol/modo `admin`).
+- **Clientes y cuenta corriente (`clientes`):** `GET/POST/PATCH` en `/clientes`, historial paginado en `/clientes/{cliente_id}/movimientos` y cobro de fiado en `POST /clientes/{cliente_id}/abonos` (impacta `movimientos_cuenta_cliente`, `movimientos_caja` con snapshot de comisión y auditoría en la misma transacción).
+- **Operación y auditoría (`operacion`):** `GET/POST /ajustes-stock`, `GET /productos/{producto_id}/historial-precios` y `GET /auditoria` (solo Admin, `ip_origen::text`).
+- **Caja ampliada (`caja_bi`):** `GET /caja/turnos/actual`, `GET /caja/turnos`, `GET/POST /caja/movimientos` (`retiro_dueno` solo Admin) y `POST /caja/movimientos/{movimiento_id}/anular` (revierte `clientes.saldo_actual` con `reversion_anulacion` si anula un `cobro_fiado`).
+- **Tests de contrato (`tests/test_v180_contracts.py`):** verificación de rutas OpenAPI, protección `401`/`403` y validaciones Pydantic.
+
+### Cambiado
+- Versión de la API elevada a `1.8.0` en `app/main.py` con registro de los tres routers nuevos.
+- Parámetros `Query()` en `caja_bi.py`, `clientes.py` y `operacion.py` migrados a `Annotated[..., Query()] = None` para cumplir Ruff `B008`.
+
+### Fuera de alcance (sin migraciones SQL)
+- `combo_productos` en promociones y `saldo_favor_devolucion` en movimientos de caja.
 
 ## [1.7.0] - 2026-12-22
 ### Agregado

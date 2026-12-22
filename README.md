@@ -1,4 +1,4 @@
-# Commercial Management System (Backend API v1.7.0)
+# Commercial Management System (Backend API v1.8.0)
 
 Backend API REST multi-terminal desarrollado con **FastAPI** y **PostgreSQL 15+** para la gestión operativa de un comercio polirubro (almacén, bebidas, carnicería/desposte, verdulería, fiambrería, cuentas corrientes y analítica BI).
 
@@ -22,6 +22,8 @@ cp .env.example .env  # Completar DB_PASSWORD y JWT_SECRET_KEY (>= 32 chars en s
 psql -d gestion_comercial_db -v ON_ERROR_STOP=1 -f database/schema.sql
 psql -d gestion_comercial_db -v ON_ERROR_STOP=1 -f database/migrations/001_prod_hardening.sql
 psql -d gestion_comercial_db -v ON_ERROR_STOP=1 -f database/migrations/002_idempotency_keys.sql
+psql -d gestion_comercial_db -v ON_ERROR_STOP=1 -f database/migrations/003_listados_indices.sql
+psql -d gestion_comercial_db -v ON_ERROR_STOP=1 -f database/migrations/004_integridad_analitica.sql
 psql -d gestion_comercial_db -v ON_ERROR_STOP=1 -f database/views_analiticas.sql
 # Opcional (solo desarrollo local):
 psql -d gestion_comercial_db -v ON_ERROR_STOP=1 -f database/seeds/datos_prueba.sql
@@ -61,10 +63,11 @@ Documentación interactiva disponible en `http://127.0.0.1:8000/docs`.
 
 - **Sistema:** `GET /health/live`, `GET /health/ready` (`GET /health` alias deprecado)
 - **Seguridad:** `POST /auth/login`, `GET/POST /auth/usuarios`, `PATCH /auth/usuarios/{usuario_id}/estado`, `POST /auth/solicitar-recuperacion`, `GET /auth/solicitudes-pendientes`, `POST /auth/solicitudes/{solicitud_id}/resolver`, `POST /auth/restablecer-clave`
-- **Catálogo y balanza:** `GET/POST /productos`, `GET /productos/escanear/{codigo}`, `PATCH /productos/{producto_id}`
-- **Ventas:** `POST /ventas`
-- **Compras y desposte:** `POST /compras`, `POST /compras/desposte`
-- **Caja y BI:** `POST /caja/turnos/abrir`, `POST /caja/turnos/{turno_id}/cerrar`, `GET /bi/{slug_vista}` (`resumen-financiero`, `top-productos`, `cuentas-por-cobrar`, `balance-mensual`)
+- **Catálogo y balanza:** `GET/POST /productos`, `GET /productos/escanear/{codigo}`, `PATCH /productos/{producto_id}`, `GET /productos/{producto_id}/historial-precios`, `GET/POST /categorias`, `PATCH /categorias/{categoria_id}`, `GET/POST /proveedores`, `PATCH /proveedores/{proveedor_id}`, `GET /medios-pago`, `PATCH /medios-pago/{medio_pago}`, `GET/POST /promociones`, `PATCH /promociones/{promocion_id}`, `GET/POST /ajustes-stock`
+- **Clientes y cuenta corriente:** `GET/POST /clientes`, `GET/PATCH /clientes/{cliente_id}`, `GET /clientes/{cliente_id}/movimientos`, `POST /clientes/{cliente_id}/abonos`
+- **Ventas:** `GET/POST /ventas`, `GET /ventas/{venta_id}`, `POST /ventas/{venta_id}/anular`
+- **Compras y desposte:** `GET/POST /compras`, `GET /compras/{compra_id}`, `POST /compras/{compra_id}/anular`, `GET/POST /compras/desposte`, `GET /compras/desposte/{lote_id}`
+- **Caja, auditoría y BI:** `GET /caja/turnos`, `GET /caja/turnos/actual`, `POST /caja/turnos/abrir`, `POST /caja/turnos/{turno_id}/cerrar`, `GET/POST /caja/movimientos`, `POST /caja/movimientos/{movimiento_id}/anular`, `GET /auditoria`, `GET /bi/{slug_vista}` (`resumen-financiero`, `top-productos`, `top-productos-30d`, `cuentas-por-cobrar`, `balance-mensual`)
 
 ## Calidad, tests y CI
 
