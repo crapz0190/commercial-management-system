@@ -160,14 +160,32 @@ def test_idempotency_keys_pk_compuesta(
             )
 
 
+@pytest.fixture
+def service_pool(monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
+    """Abre un pool temporal apuntando solo a TEST_DATABASE_URL para probar servicios."""
+    from psycopg_pool import ConnectionPool
+
+    from app import database as app_db
+
+    assert TEST_DB_URL is not None
+    test_pool = ConnectionPool(
+        conninfo=TEST_DB_URL,
+        min_size=1,
+        max_size=2,
+        check=ConnectionPool.check_connection,
+        kwargs={"row_factory": dict_row},
+        open=False,
+    )
+    test_pool.open(wait=True)
+    try:
+        monkeypatch.setattr(app_db, "pool", test_pool)
+        yield
+    finally:
+        test_pool.close()
+
+
+@pytest.mark.usefixtures("service_pool")
 def test_listados_paginados_en_postgres() -> None:
-    import os
-
-    import pytest
-
-    if not os.getenv("TEST_DATABASE_URL"):
-        pytest.skip("TEST_DATABASE_URL no definida; omitiendo tests de integración PostgreSQL.")
-
     from app.services import compras_service, ventas_service
 
     ventas = ventas_service.listar_ventas(solicitante_id=1, es_admin=True, limit=10, offset=0)
@@ -181,14 +199,8 @@ def test_listados_paginados_en_postgres() -> None:
     assert compras["offset"] == 0
 
 
+@pytest.mark.usefixtures("service_pool")
 def test_anular_ids_inexistentes_devuelven_not_found() -> None:
-    import os
-
-    import pytest
-
-    if not os.getenv("TEST_DATABASE_URL"):
-        pytest.skip("TEST_DATABASE_URL no definida; omitiendo tests de integración PostgreSQL.")
-
     from app.core.exceptions import NotFoundError
     from app.services import compras_service, ventas_service
 
