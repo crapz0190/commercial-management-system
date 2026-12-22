@@ -215,6 +215,23 @@ def registrar_lote_desposte(
         )
 
     with get_db_cursor() as cur:
+        if datos.compra_id is not None:
+            cur.execute(
+                "SELECT id, estado FROM compras WHERE id = %s FOR SHARE;",
+                (datos.compra_id,),
+            )
+            compra_origen = cur.fetchone()
+            if not compra_origen:
+                raise NotFoundError(
+                    f"Compra id={datos.compra_id} no encontrada.",
+                    code="PURCHASE_NOT_FOUND",
+                )
+            if compra_origen["estado"] == "anulada":
+                raise BusinessRuleError(
+                    "No se puede asociar un desposte a una compra anulada.",
+                    code="PURCHASE_VOIDED",
+                )
+
         # Bloquear cortes ordenados por ID (evita deadlocks)
         ids_cortes = sorted({c.producto_id for c in datos.cortes})
         cur.execute(
@@ -667,7 +684,7 @@ def anular_compra(
     usuario_id: int,
     ip_origen: str | None = None,
 ) -> dict[str, Any]:
-    """Anula una compra activa, descuenta stock si alcanza y audita la operación."""
+    """Anula una compra activa si no fue despostada, descuenta stock y revierte costos."""
     with get_db_cursor() as cur:
         cur.execute(
             """
@@ -691,6 +708,16 @@ def anular_compra(
             )
 
         cur.execute(
+            "SELECT id FROM lotes_desposte WHERE compra_id = %s LIMIT 1;",
+            (compra_id,),
+        )
+        if cur.fetchone():
+            raise ConflictError(
+                "No se puede anular la compra porque tiene lotes de desposte asociados.",
+                code="PURCHASE_HAS_DESPOSTE",
+            )
+
+        cur.execute(
             """
             SELECT producto_id, SUM(cantidad) AS cantidad_total
             FROM detalle_compras
@@ -702,11 +729,15 @@ def anular_compra(
         )
         lineas = cur.fetchall()
 
+        precios_revertidos = 0
+        precios_no_revertidos_ids: list[int] = []
+
         if lineas:
             ids = [int(linea["producto_id"]) for linea in lineas]
             cur.execute(
                 """
-                SELECT id, nombre, stock_actual
+                SELECT id, nombre, stock_actual, costo_unitario_actual,
+                       precio_minorista, precio_mayorista
                 FROM productos
                 WHERE id = ANY(%s)
                 ORDER BY id ASC
@@ -714,33 +745,112 @@ def anular_compra(
                 """,
                 (ids,),
             )
-            stocks = {int(row["id"]): row for row in cur.fetchall()}
+            productos_db = {int(row["id"]): row for row in cur.fetchall()}
 
             for linea in lineas:
                 pid = int(linea["producto_id"])
-                prod = stocks[pid]
+                prod = productos_db[pid]
                 if prod["stock_actual"] < linea["cantidad_total"]:
                     raise BusinessRuleError(
                         f"Stock insuficiente en '{prod['nombre']}' para anular la compra.",
                         code="INSUFFICIENT_STOCK_TO_VOID",
                     )
 
+            motivo_compra = f"Compra #{compra_id}"
             for linea in lineas:
+                pid = int(linea["producto_id"])
+                prod = productos_db[pid]
+
                 cur.execute(
                     """
-                    UPDATE productos
-                    SET stock_actual = stock_actual - %s,
-                        actualizado_en = NOW()
-                    WHERE id = %s;
+                    SELECT id, costo_anterior, precio_minorista_anterior, precio_mayorista_anterior
+                    FROM historial_precios
+                    WHERE producto_id = %s AND compra_id = %s AND motivo = %s
+                    ORDER BY id ASC;
                     """,
-                    (linea["cantidad_total"], linea["producto_id"]),
+                    (pid, compra_id, motivo_compra),
                 )
+                hist_compra = cur.fetchall()
+
+                revertir = False
+                primero: dict[str, Any] | None = None
+                if hist_compra:
+                    primero = hist_compra[0]
+                    max_id_compra = int(hist_compra[-1]["id"])
+                    cur.execute(
+                        "SELECT MAX(id) AS max_id FROM historial_precios WHERE producto_id = %s;",
+                        (pid,),
+                    )
+                    max_global_row = cur.fetchone()
+                    max_global = (
+                        int(max_global_row["max_id"])
+                        if max_global_row and max_global_row["max_id"] is not None
+                        else 0
+                    )
+                    revertir = max_global == max_id_compra
+
+                if revertir and primero is not None:
+                    cur.execute(
+                        """
+                        UPDATE productos
+                        SET stock_actual = stock_actual - %s,
+                            costo_unitario_actual = %s,
+                            precio_minorista = %s,
+                            precio_mayorista = %s,
+                            actualizado_en = NOW()
+                        WHERE id = %s;
+                        """,
+                        (
+                            linea["cantidad_total"],
+                            primero["costo_anterior"],
+                            primero["precio_minorista_anterior"],
+                            primero["precio_mayorista_anterior"],
+                            pid,
+                        ),
+                    )
+                    cur.execute(
+                        """
+                        INSERT INTO historial_precios (
+                            producto_id, usuario_id, compra_id,
+                            costo_anterior, costo_nuevo,
+                            precio_minorista_anterior, precio_minorista_nuevo,
+                            precio_mayorista_anterior, precio_mayorista_nuevo,
+                            motivo
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                        """,
+                        (
+                            pid,
+                            usuario_id,
+                            compra_id,
+                            prod["costo_unitario_actual"],
+                            primero["costo_anterior"],
+                            prod["precio_minorista"],
+                            primero["precio_minorista_anterior"],
+                            prod["precio_mayorista"],
+                            primero["precio_mayorista_anterior"],
+                            f"Anulación Compra #{compra_id}",
+                        ),
+                    )
+                    precios_revertidos += 1
+                else:
+                    cur.execute(
+                        """
+                        UPDATE productos
+                        SET stock_actual = stock_actual - %s,
+                            actualizado_en = NOW()
+                        WHERE id = %s;
+                        """,
+                        (linea["cantidad_total"], pid),
+                    )
+                    if hist_compra:
+                        precios_no_revertidos_ids.append(pid)
 
         cur.execute(
             """
             UPDATE compras
             SET estado = 'anulada',
                 anulada_por = %s,
+                anulada_en = NOW(),
                 motivo_anulacion = %s
             WHERE id = %s;
             """,
@@ -759,6 +869,8 @@ def anular_compra(
                 "total_factura": str(compra["total_factura"]),
                 "motivo": motivo,
                 "items_revertidos": len(lineas),
+                "precios_revertidos": precios_revertidos,
+                "precios_no_revertidos_ids": precios_no_revertidos_ids,
             },
             ip_origen=ip_origen,
         )
@@ -769,4 +881,6 @@ def anular_compra(
         "anulada_por": usuario_id,
         "motivo_anulacion": motivo,
         "stock_descontado_items": len(lineas),
+        "precios_revertidos_items": precios_revertidos,
+        "precios_no_revertidos_ids": precios_no_revertidos_ids,
     }

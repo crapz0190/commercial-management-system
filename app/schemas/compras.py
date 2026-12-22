@@ -229,3 +229,5 @@ class CompraAnularResponse(BaseModel):
     anulada_por: int
     motivo_anulacion: str
     stock_descontado_items: int
+    precios_revertidos_items: int = 0
+    precios_no_revertidos_ids: list[int] = Field(default_factory=list)

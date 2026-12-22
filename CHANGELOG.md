@@ -4,6 +4,17 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 
 ---
 
+## [1.7.0] - 2026-12-22
+### Agregado
+- **Migración `database/migrations/004_integridad_analitica.sql`:** trazabilidad de anulación en `ventas` y `compras` (`anulada_por`, `anulada_en`, `motivo_anulacion`), snapshots inmutables (`precio_lista_unitario` y `descuento_medio_pago` en `detalle_ventas`, `comision_pct_aplicada` en `pagos_venta` y `movimientos_caja`), baja lógica en `clientes` (`activo`) y `movimientos_caja` (`estado` y vínculo `movimiento_cuenta_id`), tipo `reversion_anulacion` en `movimientos_cuenta_cliente` y guarda `cantidad_ajuste <> 0` en `ajustes_stock`.
+- **Vista BI `vw_top_productos_30d`:** ranking móvil de los últimos 30 días en hora local AR, expuesto en `GET /bi/top-productos-30d` y cubierto por `tests/test_db_integration.py`.
+
+### Modificado
+- **`anular_venta` y `registrar_venta`:** persistencia de snapshots de precio de lista, descuento por medio de pago y comisión bancaria; bloqueo de clientes inactivos; reversión automática de `cargo_fiado` y `uso_saldo_favor` con registro `reversion_anulacion`; auditoría de `turno_estaba_cerrado` y `cuenta_corriente_revertida`.
+- **`anular_compra` y `registrar_lote_desposte`:** validación de compra origen activa en desposte; bloqueo de anulación de compras ya despostadas (`PURCHASE_HAS_DESPOSTE`); reversión segura de costos/precios usando `historial_precios` cuando no hubo cambios posteriores.
+- **Vistas BI y arqueo de caja:** `cerrar_turno` y `vw_balance_ingresos_vs_egresos` filtran `movimientos_caja` por `estado = 'activa'`, las comisiones usan snapshots históricos (incluidos cobros de fiado), `vw_resumen_financiero_diario` separa descuentos de promoción, y `vw_top_50_productos`/`vw_cuentas_por_cobrar` suman `activo`, `margen_pct` y `ultima_venta`.
+- **Versión de la API (`app/main.py`):** actualizada a `1.7.0`.
+
 ## [1.6.0] - 2026-12-22
 ### Agregado
 - **Listados paginados y detalle de operaciones:** `GET /ventas`, `GET /ventas/{venta_id}`, `GET /compras`, `GET /compras/{compra_id}`, `GET /compras/desposte` y `GET /compras/desposte/{lote_id}`, con orden determinístico, filtros *SARGable* de fechas, RBAC por operador en ventas y ocultamiento de `costo_historico` en `modo_vista="cajero"`.

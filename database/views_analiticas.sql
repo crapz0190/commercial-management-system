@@ -1,5 +1,5 @@
 -- ============================================================================
--- VISTAS ANALÍTICAS (BI) — TABLERO DE CIERRE DIARIO (v1.5 - Hardened)
+-- VISTAS ANALÍTICAS (BI) — TABLERO DE CIERRE DIARIO (v1.7 - Hardened)
 -- Archivo: database/views_analiticas.sql
 -- ============================================================================
 
@@ -7,17 +7,26 @@ BEGIN;
 
 DROP VIEW IF EXISTS vw_resumen_financiero_diario;
 DROP VIEW IF EXISTS vw_top_50_productos;
+DROP VIEW IF EXISTS vw_top_productos_30d;
 DROP VIEW IF EXISTS vw_cuentas_por_cobrar;
 DROP VIEW IF EXISTS vw_balance_ingresos_vs_egresos;
 
 -- ----------------------------------------------------------------------------
--- VISTA 1: Resumen Financiero Diario (hora local AR, neto de descuentos y Posnet)
+-- VISTA 1: Resumen Financiero Diario (hora local AR, snapshots inmutables)
 -- ----------------------------------------------------------------------------
 CREATE VIEW vw_resumen_financiero_diario AS
 WITH metricas_ventas AS (
     SELECT
         (v.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')::DATE AS fecha,
         COUNT(DISTINCT v.id) AS cantidad_tickets,
+        SUM(ROUND(dv.precio_lista_unitario * dv.cantidad, 2)) AS facturacion_precio_lista,
+        SUM(
+            CASE
+                WHEN dv.promocion_id IS NOT NULL
+                THEN GREATEST(ROUND(dv.precio_lista_unitario * dv.cantidad, 2) - dv.subtotal, 0.00)
+                ELSE 0.00
+            END
+        ) AS descuentos_promocion,
         SUM(dv.subtotal) AS facturacion_neta,
         SUM(dv.costo_historico * dv.cantidad) AS costo_mercaderia_vendida,
         SUM(dv.subtotal - (dv.costo_historico * dv.cantidad)) AS ganancia_bruta
@@ -30,16 +39,17 @@ pagos_dia AS (
     SELECT
         (v.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')::DATE AS fecha,
         COALESCE(SUM(pv.descuento_aplicado), 0.00) AS descuentos_aplicados,
-        SUM(ROUND(pv.monto * (cmp.comision_bancaria_pct / 100.0), 2)) AS costo_comisiones_posnet
+        SUM(ROUND(pv.monto * (pv.comision_pct_aplicada / 100.0), 2)) AS costo_comisiones_posnet
     FROM ventas v
     JOIN pagos_venta pv ON v.id = pv.venta_id
-    JOIN config_medios_pago cmp ON pv.medio_pago = cmp.medio_pago
     WHERE v.estado = 'completada'
     GROUP BY 1
 )
 SELECT
     mv.fecha,
     mv.cantidad_tickets,
+    ROUND(mv.facturacion_precio_lista, 2) AS facturacion_precio_lista,
+    ROUND(mv.descuentos_promocion, 2) AS descuentos_promocion,
     ROUND(mv.facturacion_neta, 2) AS facturacion_neta,
     COALESCE(pd.descuentos_aplicados, 0.00) AS descuentos_aplicados,
     ROUND(mv.costo_mercaderia_vendida, 2) AS costo_mercaderia_vendida,
@@ -51,7 +61,7 @@ LEFT JOIN pagos_dia pd ON mv.fecha = pd.fecha
 ORDER BY mv.fecha DESC;
 
 -- ----------------------------------------------------------------------------
--- VISTA 2: Top 50 Productos (ordenado por margen generado, no mezcla kg/unid.)
+-- VISTA 2: Top 50 Productos (histórico acumulado por margen generado)
 -- ----------------------------------------------------------------------------
 CREATE VIEW vw_top_50_productos AS
 SELECT
@@ -60,9 +70,19 @@ SELECT
     p.nombre AS producto,
     c.nombre AS rubro,
     p.tipo_unidad,
+    p.activo,
     SUM(dv.cantidad) AS total_unidades_o_kg_vendidos,
     ROUND(SUM(dv.subtotal), 2) AS facturacion_total,
     ROUND(SUM(dv.subtotal - (dv.costo_historico * dv.cantidad)), 2) AS margen_total_generado,
+    ROUND(
+        CASE
+            WHEN SUM(dv.subtotal) > 0
+            THEN (SUM(dv.subtotal - (dv.costo_historico * dv.cantidad)) / SUM(dv.subtotal)) * 100.0
+            ELSE 0.00
+        END,
+        2
+    ) AS margen_pct,
+    MAX(v.fecha_hora) AS ultima_venta,
     p.stock_actual,
     CASE WHEN p.stock_actual <= p.stock_minimo THEN 'REPONER URGENTE' ELSE 'OK' END AS estado_stock
 FROM detalle_ventas dv
@@ -70,12 +90,65 @@ JOIN ventas v ON dv.venta_id = v.id
 JOIN productos p ON dv.producto_id = p.id
 JOIN categorias c ON p.categoria_id = c.id
 WHERE v.estado = 'completada'
-GROUP BY p.id, p.codigo_barras, p.plu_balanza, p.nombre, c.nombre, p.tipo_unidad, p.stock_actual, p.stock_minimo
+GROUP BY
+    p.id,
+    p.codigo_barras,
+    p.plu_balanza,
+    p.nombre,
+    c.nombre,
+    p.tipo_unidad,
+    p.activo,
+    p.stock_actual,
+    p.stock_minimo
 ORDER BY margen_total_generado DESC, facturacion_total DESC
 LIMIT 50;
 
 -- ----------------------------------------------------------------------------
--- VISTA 3: Cuentas por Cobrar (Deudores de Cuenta Corriente / Fiados)
+-- VISTA 3: Ranking de Productos Últimos 30 Días (hora local AR)
+-- ----------------------------------------------------------------------------
+CREATE VIEW vw_top_productos_30d AS
+SELECT
+    p.id AS producto_id,
+    COALESCE(p.codigo_barras, 'PLU-' || p.plu_balanza) AS codigo,
+    p.nombre AS producto,
+    c.nombre AS rubro,
+    p.tipo_unidad,
+    p.activo,
+    SUM(dv.cantidad) AS total_unidades_o_kg_vendidos,
+    ROUND(SUM(dv.subtotal), 2) AS facturacion_total,
+    ROUND(SUM(dv.subtotal - (dv.costo_historico * dv.cantidad)), 2) AS margen_total_generado,
+    ROUND(
+        CASE
+            WHEN SUM(dv.subtotal) > 0
+            THEN (SUM(dv.subtotal - (dv.costo_historico * dv.cantidad)) / SUM(dv.subtotal)) * 100.0
+            ELSE 0.00
+        END,
+        2
+    ) AS margen_pct,
+    MAX(v.fecha_hora) AS ultima_venta,
+    p.stock_actual,
+    CASE WHEN p.stock_actual <= p.stock_minimo THEN 'REPONER URGENTE' ELSE 'OK' END AS estado_stock
+FROM detalle_ventas dv
+JOIN ventas v ON dv.venta_id = v.id
+JOIN productos p ON dv.producto_id = p.id
+JOIN categorias c ON p.categoria_id = c.id
+WHERE v.estado = 'completada'
+  AND (v.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')::DATE
+      >= ((NOW() AT TIME ZONE 'America/Argentina/Buenos_Aires')::DATE - 29)
+GROUP BY
+    p.id,
+    p.codigo_barras,
+    p.plu_balanza,
+    p.nombre,
+    c.nombre,
+    p.tipo_unidad,
+    p.activo,
+    p.stock_actual,
+    p.stock_minimo
+ORDER BY margen_total_generado DESC, facturacion_total DESC;
+
+-- ----------------------------------------------------------------------------
+-- VISTA 4: Cuentas por Cobrar (Deudores de Cuenta Corriente / Fiados)
 -- ----------------------------------------------------------------------------
 CREATE VIEW vw_cuentas_por_cobrar AS
 SELECT
@@ -84,6 +157,7 @@ SELECT
     c.apodo_referencia,
     c.telefono,
     c.nivel_confianza,
+    c.activo,
     c.saldo_actual AS deuda_pendiente,
     c.limite_credito,
     GREATEST(c.limite_credito - c.saldo_actual, 0.00) AS credito_disponible,
@@ -91,12 +165,19 @@ SELECT
 FROM clientes c
 LEFT JOIN movimientos_cuenta_cliente mcc ON c.id = mcc.cliente_id
 WHERE c.saldo_actual > 0
-GROUP BY c.id, c.nombre, c.apodo_referencia, c.telefono, c.nivel_confianza, c.saldo_actual, c.limite_credito
+GROUP BY
+    c.id,
+    c.nombre,
+    c.apodo_referencia,
+    c.telefono,
+    c.nivel_confianza,
+    c.activo,
+    c.saldo_actual,
+    c.limite_credito
 ORDER BY c.saldo_actual DESC;
 
 -- ----------------------------------------------------------------------------
--- VISTA 4: Balance Mensual — Devengado (económico) vs. Percibido (flujo de caja)
--- Nota: compras asume pago en fecha_compra al no registrar aún fecha de vencimiento.
+-- VISTA 5: Balance Mensual — Devengado vs. Percibido (snapshots inmutables)
 -- ----------------------------------------------------------------------------
 CREATE VIEW vw_balance_ingresos_vs_egresos AS
 WITH meses AS (
@@ -107,7 +188,7 @@ WITH meses AS (
     FROM compras WHERE estado = 'activa'
     UNION
     SELECT DATE_TRUNC('month', fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')::DATE AS mes
-    FROM movimientos_caja
+    FROM movimientos_caja WHERE estado = 'activa'
 ),
 ventas_devengadas_mes AS (
     SELECT
@@ -120,11 +201,13 @@ ventas_devengadas_mes AS (
 cobros_y_comisiones_mes AS (
     SELECT
         DATE_TRUNC('month', v.fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')::DATE AS mes,
-        COALESCE(SUM(pv.monto) FILTER (WHERE pv.medio_pago NOT IN ('cuenta_corriente', 'saldo_a_favor')), 0.00) AS cobros_ventas_reales,
-        COALESCE(SUM(ROUND(pv.monto * (cmp.comision_bancaria_pct / 100.0), 2)), 0.00) AS comisiones_posnet
+        COALESCE(
+            SUM(pv.monto) FILTER (WHERE pv.medio_pago NOT IN ('cuenta_corriente', 'saldo_a_favor')),
+            0.00
+        ) AS cobros_ventas_reales,
+        COALESCE(SUM(ROUND(pv.monto * (pv.comision_pct_aplicada / 100.0), 2)), 0.00) AS comisiones_ventas
     FROM ventas v
     JOIN pagos_venta pv ON v.id = pv.venta_id
-    JOIN config_medios_pago cmp ON pv.medio_pago = cmp.medio_pago
     WHERE v.estado = 'completada'
     GROUP BY 1
 ),
@@ -140,9 +223,15 @@ caja_mes AS (
     SELECT
         DATE_TRUNC('month', fecha_hora AT TIME ZONE 'America/Argentina/Buenos_Aires')::DATE AS mes,
         COALESCE(SUM(monto) FILTER (WHERE tipo_movimiento = 'cobro_fiado'), 0.00) AS cobros_fiado,
+        COALESCE(
+            SUM(ROUND(monto * (comision_pct_aplicada / 100.0), 2))
+                FILTER (WHERE tipo_movimiento = 'cobro_fiado'),
+            0.00
+        ) AS comisiones_cobros_fiado,
         COALESCE(SUM(monto) FILTER (WHERE tipo_movimiento = 'gasto_operativo'), 0.00) AS gastos_operativos,
         COALESCE(SUM(monto) FILTER (WHERE tipo_movimiento = 'retiro_dueno'), 0.00) AS retiros_dueno
     FROM movimientos_caja
+    WHERE estado = 'activa'
     GROUP BY 1
 )
 SELECT
@@ -153,12 +242,17 @@ SELECT
     COALESCE(cp.total_compras, 0.00) AS egresos_compras,
     COALESCE(cj.gastos_operativos, 0.00) AS egresos_gastos_operativos,
     COALESCE(cj.retiros_dueno, 0.00) AS retiros_dueno,
-    COALESCE(cc.comisiones_posnet, 0.00) AS comisiones_posnet,
+    COALESCE(cj.comisiones_cobros_fiado, 0.00) AS comisiones_cobros_fiado,
+    ROUND(
+        COALESCE(cc.comisiones_ventas, 0.00) + COALESCE(cj.comisiones_cobros_fiado, 0.00),
+        2
+    ) AS comisiones_posnet,
     ROUND(
         COALESCE(vd.total_ventas_devengadas, 0.00)
         - COALESCE(cp.total_compras, 0.00)
         - COALESCE(cj.gastos_operativos, 0.00)
-        - COALESCE(cc.comisiones_posnet, 0.00),
+        - COALESCE(cc.comisiones_ventas, 0.00)
+        - COALESCE(cj.comisiones_cobros_fiado, 0.00),
         2
     ) AS resultado_economico,
     ROUND(
@@ -167,7 +261,8 @@ SELECT
             COALESCE(cp.total_compras, 0.00)
             + COALESCE(cj.gastos_operativos, 0.00)
             + COALESCE(cj.retiros_dueno, 0.00)
-            + COALESCE(cc.comisiones_posnet, 0.00)
+            + COALESCE(cc.comisiones_ventas, 0.00)
+            + COALESCE(cj.comisiones_cobros_fiado, 0.00)
         ),
         2
     ) AS flujo_caja_neto

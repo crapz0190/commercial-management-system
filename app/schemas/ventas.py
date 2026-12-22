@@ -164,3 +164,5 @@ class VentaAnularResponse(BaseModel):
     motivo: str
     stock_revertido_items: int
     anulada_por: int
+    cuenta_corriente_revertida: Decimal = Decimal("0.00")
+    turno_estaba_cerrado: bool = False

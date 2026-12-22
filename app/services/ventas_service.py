@@ -44,7 +44,7 @@ def _cargar_configs_medios_pago(
     medios = sorted({p.medio_pago for p in pagos})
     cur.execute(
         """
-        SELECT medio_pago, porcentaje_descuento, permite_promociones
+        SELECT medio_pago, porcentaje_descuento, comision_bancaria_pct, permite_promociones
         FROM config_medios_pago
         WHERE medio_pago = ANY(%s) AND activo = TRUE;
         """,
@@ -405,14 +405,17 @@ def registrar_venta(
                 """
                 INSERT INTO detalle_ventas (
                     venta_id, producto_id, promocion_id, cantidad,
+                    precio_lista_unitario, descuento_medio_pago,
                     precio_unitario_aplicado, costo_historico, subtotal
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s);
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s);
                 """,
                 (
                     venta_id,
                     ln["producto_id"],
                     ln["promocion_id"],
                     ln["cantidad"],
+                    ln["precio_lista_unitario"],
+                    ln["descuento_medio_pago_aplicado"],
                     ln["precio_unitario_aplicado"],
                     ln["costo_historico"],
                     ln["subtotal"],
@@ -429,20 +432,29 @@ def registrar_venta(
 
         # 9. Insertar pagos y actualizar cuenta corriente / saldo a favor
         for pago, desc_pago in zip(datos.pagos, descuentos_por_pago, strict=True):
+            comision_pct = Decimal(configs_mp[pago.medio_pago]["comision_bancaria_pct"])
             cur.execute(
                 """
                 INSERT INTO pagos_venta (
-                    venta_id, medio_pago, monto, descuento_aplicado, referencia_posnet
+                    venta_id, medio_pago, monto, descuento_aplicado,
+                    comision_pct_aplicada, referencia_posnet
                 )
-                VALUES (%s, %s, %s, %s, %s);
+                VALUES (%s, %s, %s, %s, %s, %s);
                 """,
-                (venta_id, pago.medio_pago, pago.monto, desc_pago, pago.referencia_posnet),
+                (
+                    venta_id,
+                    pago.medio_pago,
+                    pago.monto,
+                    desc_pago,
+                    comision_pct,
+                    pago.referencia_posnet,
+                ),
             )
 
             if pago.medio_pago in ("cuenta_corriente", "saldo_a_favor"):
                 cur.execute(
                     """
-                    SELECT id, saldo_actual, nivel_confianza, limite_credito
+                    SELECT id, saldo_actual, nivel_confianza, limite_credito, activo
                     FROM clientes
                     WHERE id = %s FOR UPDATE;
                     """,
@@ -453,6 +465,11 @@ def registrar_venta(
                     raise NotFoundError(
                         f"Cliente id={datos.cliente_id} no encontrado.",
                         code="CLIENT_NOT_FOUND",
+                    )
+                if not cliente["activo"]:
+                    raise BusinessRuleError(
+                        "El cliente se encuentra inactivo.",
+                        code="CLIENT_INACTIVE",
                     )
 
                 saldo_prev = Decimal(cliente["saldo_actual"])
@@ -783,11 +800,11 @@ def anular_venta(
     usuario_id: int,
     ip_origen: str | None = None,
 ) -> dict[str, Any]:
-    """Anula una venta completada, revierte stock y audita la operación (solo Admin)."""
+    """Anula una venta, revierte stock y cuenta corriente, y audita la operación (solo Admin)."""
     with get_db_cursor() as cur:
         cur.execute(
             """
-            SELECT id, estado, total_venta
+            SELECT id, turno_caja_id, cliente_id, estado, total_venta
             FROM ventas
             WHERE id = %s
             FOR UPDATE;
@@ -805,6 +822,19 @@ def anular_venta(
                 f"La venta id={venta_id} ya se encuentra anulada.",
                 code="SALE_ALREADY_VOIDED",
             )
+
+        cur.execute(
+            """
+            SELECT terminal_id, estado
+            FROM turnos_caja
+            WHERE id = %s
+            FOR SHARE;
+            """,
+            (venta["turno_caja_id"],),
+        )
+        turno = cur.fetchone()
+        turno_cerrado = bool(turno and turno["estado"] == "cerrada")
+        terminal_id = turno["terminal_id"] if turno else None
 
         cur.execute(
             """
@@ -835,14 +865,72 @@ def anular_venta(
                     (linea["cantidad_total"], linea["producto_id"]),
                 )
 
+        # Revertir impactos en cuenta corriente / saldo a favor si existieron
         cur.execute(
-            "UPDATE ventas SET estado = 'anulada' WHERE id = %s;",
+            """
+            SELECT id, cliente_id, tipo_movimiento, monto
+            FROM movimientos_cuenta_cliente
+            WHERE venta_id = %s
+              AND tipo_movimiento IN ('cargo_fiado', 'uso_saldo_favor')
+            ORDER BY id ASC;
+            """,
             (venta_id,),
+        )
+        movs_cuenta = cur.fetchall()
+        total_revertido_cuenta = Decimal("0.00")
+
+        if movs_cuenta:
+            ids_clientes = sorted({int(m["cliente_id"]) for m in movs_cuenta})
+            cur.execute(
+                """
+                SELECT id, saldo_actual
+                FROM clientes
+                WHERE id = ANY(%s)
+                ORDER BY id ASC
+                FOR UPDATE;
+                """,
+                (ids_clientes,),
+            )
+            saldos = {int(row["id"]): Decimal(row["saldo_actual"]) for row in cur.fetchall()}
+
+            obs = f"Anulación Venta #{venta_id}: {motivo}"[:200]
+            for mov in movs_cuenta:
+                cid = int(mov["cliente_id"])
+                monto = _q2(Decimal(mov["monto"]))
+                nuevo_saldo = _q2(saldos[cid] - monto)
+                saldos[cid] = nuevo_saldo
+                total_revertido_cuenta = _q2(total_revertido_cuenta + monto)
+
+                cur.execute(
+                    "UPDATE clientes SET saldo_actual = %s WHERE id = %s;",
+                    (nuevo_saldo, cid),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO movimientos_cuenta_cliente (
+                        cliente_id, venta_id, turno_caja_id, usuario_id,
+                        tipo_movimiento, monto, saldo_resultante, observacion
+                    ) VALUES (%s, %s, %s, %s, 'reversion_anulacion', %s, %s, %s);
+                    """,
+                    (cid, venta_id, venta["turno_caja_id"], usuario_id, monto, nuevo_saldo, obs),
+                )
+
+        cur.execute(
+            """
+            UPDATE ventas
+            SET estado = 'anulada',
+                anulada_por = %s,
+                anulada_en = NOW(),
+                motivo_anulacion = %s
+            WHERE id = %s;
+            """,
+            (usuario_id, motivo, venta_id),
         )
 
         registrar_auditoria(
             cur,
             usuario_id=usuario_id,
+            terminal_id=terminal_id,
             accion="ANULAR_VENTA",
             tabla_afectada="ventas",
             registro_id=venta_id,
@@ -852,6 +940,8 @@ def anular_venta(
                 "total_venta": str(venta["total_venta"]),
                 "motivo": motivo,
                 "items_revertidos": len(lineas),
+                "cuenta_corriente_revertida": str(total_revertido_cuenta),
+                "turno_estaba_cerrado": turno_cerrado,
             },
             ip_origen=ip_origen,
         )
@@ -862,4 +952,6 @@ def anular_venta(
         "motivo": motivo,
         "stock_revertido_items": len(lineas),
         "anulada_por": usuario_id,
+        "cuenta_corriente_revertida": total_revertido_cuenta,
+        "turno_estaba_cerrado": turno_cerrado,
     }

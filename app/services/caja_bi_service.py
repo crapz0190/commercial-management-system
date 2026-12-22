@@ -19,6 +19,10 @@ from app.schemas.caja_bi import AperturaCajaRequest, CierreCajaRequest
 _VISTAS_PERMITIDAS: dict[str, tuple[str, str]] = {
     "resumen-financiero": ("vw_resumen_financiero_diario", "fecha DESC"),
     "top-productos": ("vw_top_50_productos", "margen_total_generado DESC, facturacion_total DESC"),
+    "top-productos-30d": (
+        "vw_top_productos_30d",
+        "margen_total_generado DESC, facturacion_total DESC",
+    ),
     "cuentas-por-cobrar": ("vw_cuentas_por_cobrar", "deuda_pendiente DESC"),
     "balance-mensual": ("vw_balance_ingresos_vs_egresos", "mes DESC"),
 }
@@ -130,6 +134,7 @@ def cerrar_turno(
             SELECT COALESCE(SUM(monto), 0) AS total
             FROM movimientos_caja
             WHERE turno_caja_id = %s
+              AND estado = 'activa'
               AND medio_pago = 'efectivo'
               AND tipo_movimiento IN ('gasto_operativo', 'retiro_dueno');
             """,
@@ -141,6 +146,7 @@ def cerrar_turno(
             SELECT COALESCE(SUM(monto), 0) AS total
             FROM movimientos_caja
             WHERE turno_caja_id = %s
+              AND estado = 'activa'
               AND medio_pago = 'efectivo'
               AND tipo_movimiento = 'cobro_fiado';
             """,

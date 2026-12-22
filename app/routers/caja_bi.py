@@ -17,6 +17,7 @@ router = APIRouter(tags=["Caja y Reportes BI"])
 SlugVistaBI = Literal[
     "resumen-financiero",
     "top-productos",
+    "top-productos-30d",
     "cuentas-por-cobrar",
     "balance-mensual",
 ]

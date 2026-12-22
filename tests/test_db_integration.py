@@ -121,6 +121,7 @@ def test_check_desposte_merma_no_negativa(
     [
         "vw_resumen_financiero_diario",
         "vw_top_50_productos",
+        "vw_top_productos_30d",
         "vw_cuentas_por_cobrar",
         "vw_balance_ingresos_vs_egresos",
     ],
