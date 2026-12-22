@@ -1,8 +1,9 @@
 from decimal import Decimal
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
+from app.config import Settings
 from app.core.security import (
     create_access_token,
     decode_access_token,
@@ -117,4 +118,18 @@ def test_password_inicial_minimo_8_caracteres() -> None:
             username="optest",
             email="optest@example.com",
             password_inicial="1234567",
+        )
+
+
+@pytest.mark.parametrize("env", ["staging", "production"])
+@pytest.mark.parametrize("password", ["", "   "])
+def test_settings_rechaza_db_password_vacio_en_entornos_no_dev(
+    env: str, password: str
+) -> None:
+    with pytest.raises(ValidationError):
+        Settings(   # type: ignore[call-arg]
+            _env_file=None,
+            app_env=env,  # type: ignore[arg-type]
+            db_password=SecretStr(password),
+            jwt_secret_key=SecretStr("a" * 32),
         )
