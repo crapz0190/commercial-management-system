@@ -1,16 +1,78 @@
 import re
-from typing import Annotated
+from datetime import date
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Header, Request, Response, status
+from fastapi import APIRouter, Header, Path, Query, Request, Response, status
 
 from app.core.dependencies import CurrentUser
 from app.core.exceptions import BusinessRuleError
-from app.schemas.ventas import VentaCreate, VentaResponse
+from app.schemas.ventas import (
+    EstadoVenta,
+    VentaCreate,
+    VentaDetalleAdminResponse,
+    VentaDetallePublicResponse,
+    VentaResponse,
+    VentasPageResponse,
+)
 from app.services import ventas_service
 
 router = APIRouter(prefix="/ventas", tags=["Ventas y Caja"])
 
 _SAFE_IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9._-]{8,128}$")
+
+
+def _puede_ver_costos(user: dict[str, Any]) -> bool:
+    return bool(user["rol"] == "admin" and user["modo_vista"] == "admin")
+
+
+@router.get("", response_model=VentasPageResponse)
+def listar_ventas(
+    user: CurrentUser,
+    turno_caja_id: Annotated[int | None, Query(gt=0)] = None,
+    usuario_id: Annotated[int | None, Query(gt=0)] = None,
+    cliente_id: Annotated[int | None, Query(gt=0)] = None,
+    terminal_id: Annotated[str | None, Query(min_length=2, max_length=20)] = None,
+    tipo_precio: Annotated[Literal["minorista", "mayorista"] | None, Query()] = None,
+    estado: Annotated[EstadoVenta | None, Query()] = None,
+    medio_pago: Annotated[str | None, Query(min_length=2, max_length=20)] = None,
+    fecha_desde: Annotated[date | None, Query()] = None,
+    fecha_hasta: Annotated[date | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+):
+    """Lista ventas paginadas (cajero solo accede a sus propias operaciones)."""
+    return ventas_service.listar_ventas(
+        solicitante_id=user["id"],
+        es_admin=user["rol"] == "admin",
+        turno_caja_id=turno_caja_id,
+        usuario_id=usuario_id,
+        cliente_id=cliente_id,
+        terminal_id=terminal_id,
+        tipo_precio=tipo_precio,
+        estado=estado,
+        medio_pago=medio_pago,
+        fecha_desde=fecha_desde,
+        fecha_hasta=fecha_hasta,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/{venta_id}",
+    response_model=VentaDetalleAdminResponse | VentaDetallePublicResponse,
+)
+def obtener_venta(
+    venta_id: Annotated[int, Path(gt=0)],
+    user: CurrentUser,
+):
+    """Obtiene cabecera, ítems y pagos de una venta (oculta costo_historico en vista cajero)."""
+    return ventas_service.obtener_venta_detalle(
+        venta_id,
+        solicitante_id=user["id"],
+        es_admin=user["rol"] == "admin",
+        incluir_costos=_puede_ver_costos(user),
+    )
 
 
 @router.post("", response_model=VentaResponse, status_code=status.HTTP_201_CREATED)

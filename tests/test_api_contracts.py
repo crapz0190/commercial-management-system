@@ -201,3 +201,156 @@ def test_admin_en_modo_vista_cajero_no_recibe_costos(monkeypatch) -> None:
 def test_headers_no_store_en_auth_y_health_ready_sin_info_db() -> None:
     resp_auth = client.post("/auth/login", json={"identificador": " ", "password": "x"})
     assert resp_auth.headers.get("cache-control") == "no-store"
+
+def test_nuevas_rutas_listado_y_detalle_en_openapi() -> None:
+    paths = app.openapi()["paths"]
+    esperadas = {
+        "/ventas",
+        "/ventas/{venta_id}",
+        "/compras",
+        "/compras/{compra_id}",
+        "/compras/desposte",
+        "/compras/desposte/{lote_id}",
+    }
+    assert esperadas.issubset(paths.keys())
+
+
+def test_listados_sin_token_devuelven_401() -> None:
+    rutas: list[str] = [
+        "/ventas",
+        "/ventas/1",
+        "/compras",
+        "/compras/1",
+        "/compras/desposte",
+        "/compras/desposte/1",
+    ]
+    for url in rutas:
+        resp = client.get(url)
+        assert resp.status_code == 401, f"Esperaba 401 en GET {url}, obtuve {resp.status_code}"
+
+
+def test_cajero_bloqueado_en_compras_y_ventas_ajenas() -> None:
+    from app.core.dependencies import get_current_user
+
+    app.dependency_overrides[get_current_user] = lambda: {
+        "id": 2,
+        "rol": "cajero",
+        "modo_vista": "cajero",
+    }
+    try:
+        for url in ("/compras", "/compras/1", "/compras/desposte", "/compras/desposte/1"):
+            resp = client.get(url)
+            assert resp.status_code == 403, f"Esperaba 403 en GET {url}, obtuve {resp.status_code}"
+            assert resp.json()["code"] == "ADMIN_REQUIRED"
+
+        resp_ajena = client.get("/ventas?usuario_id=1")
+        assert resp_ajena.status_code == 403
+        assert resp_ajena.json()["code"] == "SALE_SCOPE_FORBIDDEN"
+
+        resp_fechas = client.get("/ventas?fecha_desde=2026-12-22&fecha_hasta=2026-12-01")
+        assert resp_fechas.status_code == 400
+        assert resp_fechas.json()["code"] == "INVALID_DATE_RANGE"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_detalle_venta_oculta_costo_en_vista_cajero_y_lo_muestra_en_admin(monkeypatch) -> None:
+    from datetime import UTC, datetime
+    from decimal import Decimal
+    from typing import Any
+
+    from app.core.dependencies import get_current_user
+    from app.services import ventas_service
+
+    llamadas: list[bool] = []
+
+    def fake_detalle(
+        venta_id: int,
+        *,
+        solicitante_id: int,
+        es_admin: bool,
+        incluir_costos: bool = False,
+    ) -> dict[str, Any]:
+        llamadas.append(incluir_costos)
+        item: dict[str, Any] = {
+            "id": 10,
+            "producto_id": 4,
+            "producto_nombre": "Cerveza Rubia",
+            "promocion_id": None,
+            "promocion_nombre": None,
+            "cantidad": Decimal("1.000"),
+            "precio_unitario_aplicado": Decimal("2250.00"),
+            "subtotal": Decimal("2250.00"),
+        }
+        if incluir_costos:
+            item["costo_historico"] = Decimal("1450.00")
+        return {
+            "id": venta_id,
+            "turno_caja_id": 1,
+            "terminal_id": "PC-1",
+            "usuario_id": 1,
+            "usuario_username": "admin",
+            "cliente_id": None,
+            "cliente_nombre": None,
+            "fecha_hora": datetime.now(UTC),
+            "tipo_precio": "minorista",
+            "total_venta": Decimal("2250.00"),
+            "descuento_total_aplicado": Decimal("0.00"),
+            "estado": "completada",
+            "items": [item],
+            "pagos": [
+                {
+                    "id": 1,
+                    "medio_pago": "efectivo",
+                    "monto": Decimal("2250.00"),
+                    "descuento_aplicado": Decimal("0.00"),
+                    "referencia_posnet": None,
+                }
+            ],
+        }
+
+    monkeypatch.setattr(ventas_service, "obtener_venta_detalle", fake_detalle)
+
+    app.dependency_overrides[get_current_user] = lambda: {
+        "id": 1,
+        "rol": "admin",
+        "modo_vista": "cajero",
+    }
+    try:
+        resp_cajero = client.get("/ventas/1")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert resp_cajero.status_code == 200
+    assert "costo_historico" not in resp_cajero.json()["items"][0]
+
+    app.dependency_overrides[get_current_user] = lambda: {
+        "id": 1,
+        "rol": "admin",
+        "modo_vista": "admin",
+    }
+    try:
+        resp_admin = client.get("/ventas/1")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert resp_admin.status_code == 200
+    assert Decimal(str(resp_admin.json()["items"][0]["costo_historico"])) == Decimal("1450.00")
+    assert llamadas == [False, True]
+
+
+def test_listados_validan_paginacion_y_ids_invalidos() -> None:
+    from app.core.dependencies import get_current_user
+
+    app.dependency_overrides[get_current_user] = lambda: {
+        "id": 1,
+        "rol": "admin",
+        "modo_vista": "admin",
+    }
+    try:
+        assert client.get("/compras?limit=500").status_code == 422
+        assert client.get("/ventas?offset=-1").status_code == 422
+        assert client.get("/ventas/0").status_code == 422
+        assert client.get("/compras/0").status_code == 422
+    finally:
+        app.dependency_overrides.clear()

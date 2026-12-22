@@ -126,3 +126,87 @@ class LoteDesposteResponse(BaseModel):
     merma_kg: Decimal
     costo_real_kg_limpio: Decimal
     cortes: list[DetalleDesposteResponse]
+
+EstadoCompra = Literal["activa", "anulada"]
+
+
+class CompraResumenResponse(BaseModel):
+    id: int
+    proveedor_id: int
+    proveedor_razon_social: str
+    usuario_id: int
+    usuario_username: str
+    tipo_comprobante: str
+    numero_comprobante: str
+    fecha_compra: date
+    subtotal_neto: Decimal
+    descuento_global: Decimal
+    percepciones_iva_iibb: Decimal
+    impuestos_internos: Decimal
+    total_factura: Decimal
+    estado: EstadoCompra
+    cantidad_items: int
+    creado_en: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ItemCompraDetalleResponse(BaseModel):
+    id: int
+    producto_id: int
+    producto_nombre: str
+    cantidad: Decimal
+    costo_unitario_facturado: Decimal
+    costo_real_calculado: Decimal
+
+
+class CompraDetalleResponse(CompraResumenResponse):
+    anulada_por: int | None = None
+    anulada_por_username: str | None = None
+    motivo_anulacion: str | None = None
+    items: list[ItemCompraDetalleResponse]
+
+
+class ComprasPageResponse(BaseModel):
+    items: list[CompraResumenResponse]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
+
+
+class LoteDesposteResumenResponse(BaseModel):
+    id: int
+    compra_id: int | None
+    usuario_id: int
+    usuario_username: str
+    fecha_desposte: date
+    peso_bruto_factura_kg: Decimal
+    peso_limpio_vendible_kg: Decimal
+    merma_kg: Decimal
+    costo_total_lote: Decimal
+    costo_real_kg_limpio: Decimal
+    cantidad_cortes: int
+
+
+class DetalleDesposteCompletoResponse(BaseModel):
+    id: int
+    producto_id: int
+    producto_nombre: str
+    peso_obtenido_kg: Decimal
+    cantidad_piezas: int
+    margen_aplicado_pct: Decimal
+    precio_venta_kg_sugerido: Decimal
+    precio_venta_kg_confirmado: Decimal
+
+
+class LoteDesposteDetalleResponse(LoteDesposteResumenResponse):
+    cortes: list[DetalleDesposteCompletoResponse]
+
+
+class LotesDespostePageResponse(BaseModel):
+    items: list[LoteDesposteResumenResponse]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool

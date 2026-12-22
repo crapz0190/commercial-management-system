@@ -71,3 +71,77 @@ class VentaResponse(BaseModel):
     items: list[LineaVentaResponse]
 
     model_config = ConfigDict(from_attributes=True)
+
+EstadoVenta = Literal["completada", "anulada"]
+
+
+class VentaResumenResponse(BaseModel):
+    id: int
+    turno_caja_id: int
+    terminal_id: str
+    usuario_id: int
+    usuario_username: str
+    cliente_id: int | None = None
+    cliente_nombre: str | None = None
+    fecha_hora: datetime
+    tipo_precio: Literal["minorista", "mayorista"]
+    total_venta: Decimal
+    descuento_total_aplicado: Decimal
+    cantidad_items: int
+    medios_pago: list[str]
+    estado: EstadoVenta
+
+
+class VentasPageResponse(BaseModel):
+    items: list[VentaResumenResponse]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
+
+
+class PagoVentaDetalleResponse(BaseModel):
+    id: int
+    medio_pago: str
+    monto: Decimal
+    descuento_aplicado: Decimal
+    referencia_posnet: str | None = None
+
+
+class LineaVentaDetallePublicResponse(BaseModel):
+    id: int
+    producto_id: int
+    producto_nombre: str
+    promocion_id: int | None = None
+    promocion_nombre: str | None = None
+    cantidad: Decimal
+    precio_unitario_aplicado: Decimal
+    subtotal: Decimal
+
+
+class LineaVentaDetalleAdminResponse(LineaVentaDetallePublicResponse):
+    costo_historico: Decimal
+
+
+class _VentaDetalleBase(BaseModel):
+    id: int
+    turno_caja_id: int
+    terminal_id: str
+    usuario_id: int
+    usuario_username: str
+    cliente_id: int | None = None
+    cliente_nombre: str | None = None
+    fecha_hora: datetime
+    tipo_precio: Literal["minorista", "mayorista"]
+    total_venta: Decimal
+    descuento_total_aplicado: Decimal
+    estado: EstadoVenta
+    pagos: list[PagoVentaDetalleResponse]
+
+
+class VentaDetallePublicResponse(_VentaDetalleBase):
+    items: list[LineaVentaDetallePublicResponse]
+
+
+class VentaDetalleAdminResponse(_VentaDetalleBase):
+    items: list[LineaVentaDetalleAdminResponse]

@@ -1,7 +1,9 @@
+from datetime import date
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from typing import Any
 
 from psycopg import errors as pg_errors
+from psycopg import sql
 
 from app.config import get_settings
 from app.core.exceptions import AppError, BusinessRuleError, ConflictError, NotFoundError
@@ -351,3 +353,309 @@ def registrar_lote_desposte(
             ip_origen=ip_origen,
         )
         return {**lote, "cortes": cortes_resp}
+
+def _validar_rango_fechas(fecha_desde: date | None, fecha_hasta: date | None) -> None:
+    if fecha_desde is not None and fecha_hasta is not None and fecha_desde > fecha_hasta:
+        raise BusinessRuleError(
+            "fecha_desde no puede ser mayor que fecha_hasta.",
+            code="INVALID_DATE_RANGE",
+        )
+
+
+def _escapar_like(valor: str) -> str:
+    return valor.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def listar_compras(
+    *,
+    proveedor_id: int | None = None,
+    tipo_comprobante: str | None = None,
+    estado: str | None = None,
+    fecha_desde: date | None = None,
+    fecha_hasta: date | None = None,
+    buscar: str | None = None,
+    limit: int = 20,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Lista compras paginadas con filtros operativos y orden determinístico."""
+    _validar_rango_fechas(fecha_desde, fecha_hasta)
+
+    condiciones: list[sql.Composable] = []
+    params: list[Any] = []
+
+    if proveedor_id is not None:
+        condiciones.append(sql.SQL("c.proveedor_id = %s"))
+        params.append(proveedor_id)
+    if tipo_comprobante is not None:
+        condiciones.append(sql.SQL("c.tipo_comprobante = %s"))
+        params.append(tipo_comprobante.strip().upper())
+    if estado is not None:
+        condiciones.append(sql.SQL("c.estado = %s"))
+        params.append(estado)
+    if fecha_desde is not None:
+        condiciones.append(sql.SQL("c.fecha_compra >= %s"))
+        params.append(fecha_desde)
+    if fecha_hasta is not None:
+        condiciones.append(sql.SQL("c.fecha_compra <= %s"))
+        params.append(fecha_hasta)
+    if buscar is not None:
+        patron = f"%{_escapar_like(buscar.strip())}%"
+        condiciones.append(
+            sql.SQL(
+                r"(c.numero_comprobante ILIKE %s ESCAPE '\' "
+                r"OR pr.razon_social ILIKE %s ESCAPE '\')"
+            )
+        )
+        params.extend([patron, patron])
+
+    where_sql = (
+        sql.SQL("WHERE {}").format(sql.SQL(" AND ").join(condiciones))
+        if condiciones
+        else sql.SQL("")
+    )
+
+    count_query = sql.SQL(
+        """
+        SELECT COUNT(*) AS total
+        FROM compras c
+        JOIN proveedores pr ON pr.id = c.proveedor_id
+        {where};
+        """
+    ).format(where=where_sql)
+
+    data_query = sql.SQL(
+        """
+        SELECT
+            c.id,
+            c.proveedor_id,
+            pr.razon_social AS proveedor_razon_social,
+            c.usuario_id,
+            u.username AS usuario_username,
+            c.tipo_comprobante,
+            c.numero_comprobante,
+            c.fecha_compra,
+            c.subtotal_neto,
+            c.descuento_global,
+            c.percepciones_iva_iibb,
+            c.impuestos_internos,
+            c.total_factura,
+            c.estado,
+            (
+                SELECT COUNT(*)::INT
+                FROM detalle_compras dc
+                WHERE dc.compra_id = c.id
+            ) AS cantidad_items,
+            c.creado_en
+        FROM compras c
+        JOIN proveedores pr ON pr.id = c.proveedor_id
+        JOIN usuarios u ON u.id = c.usuario_id
+        {where}
+        ORDER BY c.fecha_compra DESC, c.id DESC
+        LIMIT %s OFFSET %s;
+        """
+    ).format(where=where_sql)
+
+    with get_db_cursor() as cur:
+        cur.execute(count_query, params)
+        row_total = cur.fetchone()
+        total = int(row_total["total"]) if row_total else 0
+
+        cur.execute(data_query, [*params, limit, offset])
+        items = cur.fetchall()
+
+    return {
+        "items": items,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "has_more": (offset + len(items)) < total,
+    }
+
+
+def obtener_compra_detalle(compra_id: int) -> dict[str, Any]:
+    """Devuelve el detalle fiscal completo y los ítems de una compra."""
+    with get_db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT
+                c.id,
+                c.proveedor_id,
+                pr.razon_social AS proveedor_razon_social,
+                c.usuario_id,
+                u.username AS usuario_username,
+                c.tipo_comprobante,
+                c.numero_comprobante,
+                c.fecha_compra,
+                c.subtotal_neto,
+                c.descuento_global,
+                c.percepciones_iva_iibb,
+                c.impuestos_internos,
+                c.total_factura,
+                c.estado,
+                c.anulada_por,
+                ua.username AS anulada_por_username,
+                c.motivo_anulacion,
+                c.creado_en
+            FROM compras c
+            JOIN proveedores pr ON pr.id = c.proveedor_id
+            JOIN usuarios u ON u.id = c.usuario_id
+            LEFT JOIN usuarios ua ON ua.id = c.anulada_por
+            WHERE c.id = %s;
+            """,
+            (compra_id,),
+        )
+        compra = cur.fetchone()
+        if not compra:
+            raise NotFoundError(
+                f"Compra id={compra_id} no encontrada.",
+                code="PURCHASE_NOT_FOUND",
+            )
+
+        cur.execute(
+            """
+            SELECT
+                dc.id,
+                dc.producto_id,
+                p.nombre AS producto_nombre,
+                dc.cantidad,
+                dc.costo_unitario_facturado,
+                dc.costo_real_calculado
+            FROM detalle_compras dc
+            JOIN productos p ON p.id = dc.producto_id
+            WHERE dc.compra_id = %s
+            ORDER BY dc.id ASC;
+            """,
+            (compra_id,),
+        )
+        items = cur.fetchall()
+
+    return {**compra, "cantidad_items": len(items), "items": items}
+
+
+def listar_lotes_desposte(
+    *,
+    compra_id: int | None = None,
+    fecha_desde: date | None = None,
+    fecha_hasta: date | None = None,
+    limit: int = 20,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Lista lotes de desposte paginados con métricas de merma y costo limpio."""
+    _validar_rango_fechas(fecha_desde, fecha_hasta)
+
+    condiciones: list[sql.Composable] = []
+    params: list[Any] = []
+
+    if compra_id is not None:
+        condiciones.append(sql.SQL("ld.compra_id = %s"))
+        params.append(compra_id)
+    if fecha_desde is not None:
+        condiciones.append(sql.SQL("ld.fecha_desposte >= %s"))
+        params.append(fecha_desde)
+    if fecha_hasta is not None:
+        condiciones.append(sql.SQL("ld.fecha_desposte <= %s"))
+        params.append(fecha_hasta)
+
+    where_sql = (
+        sql.SQL("WHERE {}").format(sql.SQL(" AND ").join(condiciones))
+        if condiciones
+        else sql.SQL("")
+    )
+
+    count_query = sql.SQL(
+        "SELECT COUNT(*) AS total FROM lotes_desposte ld {where};"
+    ).format(where=where_sql)
+
+    data_query = sql.SQL(
+        """
+        SELECT
+            ld.id,
+            ld.compra_id,
+            ld.usuario_id,
+            u.username AS usuario_username,
+            ld.fecha_desposte,
+            ld.peso_bruto_factura_kg,
+            ld.peso_limpio_vendible_kg,
+            ld.merma_kg,
+            ld.costo_total_lote,
+            ld.costo_real_kg_limpio,
+            (
+                SELECT COUNT(*)::INT
+                FROM detalle_desposte dd
+                WHERE dd.lote_id = ld.id
+            ) AS cantidad_cortes
+        FROM lotes_desposte ld
+        JOIN usuarios u ON u.id = ld.usuario_id
+        {where}
+        ORDER BY ld.fecha_desposte DESC, ld.id DESC
+        LIMIT %s OFFSET %s;
+        """
+    ).format(where=where_sql)
+
+    with get_db_cursor() as cur:
+        cur.execute(count_query, params)
+        row_total = cur.fetchone()
+        total = int(row_total["total"]) if row_total else 0
+
+        cur.execute(data_query, [*params, limit, offset])
+        items = cur.fetchall()
+
+    return {
+        "items": items,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "has_more": (offset + len(items)) < total,
+    }
+
+
+def obtener_lote_desposte_detalle(lote_id: int) -> dict[str, Any]:
+    """Devuelve el detalle de un lote de desposte junto con sus cortes."""
+    with get_db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT
+                ld.id,
+                ld.compra_id,
+                ld.usuario_id,
+                u.username AS usuario_username,
+                ld.fecha_desposte,
+                ld.peso_bruto_factura_kg,
+                ld.peso_limpio_vendible_kg,
+                ld.merma_kg,
+                ld.costo_total_lote,
+                ld.costo_real_kg_limpio
+            FROM lotes_desposte ld
+            JOIN usuarios u ON u.id = ld.usuario_id
+            WHERE ld.id = %s;
+            """,
+            (lote_id,),
+        )
+        lote = cur.fetchone()
+        if not lote:
+            raise NotFoundError(
+                f"Lote de desposte id={lote_id} no encontrado.",
+                code="DESPOSTE_NOT_FOUND",
+            )
+
+        cur.execute(
+            """
+            SELECT
+                dd.id,
+                dd.producto_id,
+                p.nombre AS producto_nombre,
+                dd.peso_obtenido_kg,
+                dd.cantidad_piezas,
+                dd.margen_aplicado_pct,
+                dd.precio_venta_kg_sugerido,
+                dd.precio_venta_kg_confirmado
+            FROM detalle_desposte dd
+            JOIN productos p ON p.id = dd.producto_id
+            WHERE dd.lote_id = %s
+            ORDER BY dd.id ASC;
+            """,
+            (lote_id,),
+        )
+        cortes = cur.fetchall()
+
+    return {**lote, "cantidad_cortes": len(cortes), "cortes": cortes}

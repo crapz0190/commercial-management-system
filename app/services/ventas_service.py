@@ -1,9 +1,11 @@
 import hashlib
 import json
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 import psycopg
+from psycopg import sql
 
 from app.core.exceptions import (
     AppError,
@@ -541,3 +543,235 @@ def registrar_venta(
                 (venta_id, respuesta_json, idempotency_key, usuario_id),
             )
         return resultado, False
+
+_TZ_AR = timezone(timedelta(hours=-3))
+
+
+def listar_ventas(
+    *,
+    solicitante_id: int,
+    es_admin: bool,
+    turno_caja_id: int | None = None,
+    usuario_id: int | None = None,
+    cliente_id: int | None = None,
+    terminal_id: str | None = None,
+    tipo_precio: str | None = None,
+    estado: str | None = None,
+    medio_pago: str | None = None,
+    fecha_desde: date | None = None,
+    fecha_hasta: date | None = None,
+    limit: int = 20,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Lista ventas paginadas aplicando scope RBAC (cajero solo ve las suyas)."""
+    if fecha_desde is not None and fecha_hasta is not None and fecha_desde > fecha_hasta:
+        raise BusinessRuleError(
+            "fecha_desde no puede ser mayor que fecha_hasta.",
+            code="INVALID_DATE_RANGE",
+        )
+
+    if not es_admin:
+        if usuario_id is not None and usuario_id != solicitante_id:
+            raise ForbiddenError(
+                "No tenés permiso para consultar ventas de otro operador.",
+                code="SALE_SCOPE_FORBIDDEN",
+            )
+        usuario_filtro: int | None = solicitante_id
+    else:
+        usuario_filtro = usuario_id
+
+    condiciones: list[sql.Composable] = []
+    params: list[Any] = []
+
+    if usuario_filtro is not None:
+        condiciones.append(sql.SQL("v.usuario_id = %s"))
+        params.append(usuario_filtro)
+    if turno_caja_id is not None:
+        condiciones.append(sql.SQL("v.turno_caja_id = %s"))
+        params.append(turno_caja_id)
+    if cliente_id is not None:
+        condiciones.append(sql.SQL("v.cliente_id = %s"))
+        params.append(cliente_id)
+    if terminal_id is not None:
+        condiciones.append(sql.SQL("tc.terminal_id = %s"))
+        params.append(terminal_id.strip().upper())
+    if tipo_precio is not None:
+        condiciones.append(sql.SQL("v.tipo_precio = %s"))
+        params.append(tipo_precio)
+    if estado is not None:
+        condiciones.append(sql.SQL("v.estado = %s"))
+        params.append(estado)
+    if medio_pago is not None:
+        condiciones.append(
+            sql.SQL(
+                "EXISTS ("
+                "SELECT 1 FROM pagos_venta pv_f "
+                "WHERE pv_f.venta_id = v.id AND pv_f.medio_pago = %s"
+                ")"
+            )
+        )
+        params.append(medio_pago.strip().lower())
+    if fecha_desde is not None:
+        inicio_ar = datetime.combine(fecha_desde, time.min, tzinfo=_TZ_AR)
+        condiciones.append(sql.SQL("v.fecha_hora >= %s"))
+        params.append(inicio_ar)
+    if fecha_hasta is not None:
+        fin_ar = datetime.combine(fecha_hasta + timedelta(days=1), time.min, tzinfo=_TZ_AR)
+        condiciones.append(sql.SQL("v.fecha_hora < %s"))
+        params.append(fin_ar)
+
+    where_sql = (
+        sql.SQL("WHERE {}").format(sql.SQL(" AND ").join(condiciones))
+        if condiciones
+        else sql.SQL("")
+    )
+
+    count_query = sql.SQL(
+        """
+        SELECT COUNT(*) AS total
+        FROM ventas v
+        JOIN turnos_caja tc ON tc.id = v.turno_caja_id
+        {where};
+        """
+    ).format(where=where_sql)
+
+    data_query = sql.SQL(
+        """
+        SELECT
+            v.id,
+            v.turno_caja_id,
+            tc.terminal_id,
+            v.usuario_id,
+            u.username AS usuario_username,
+            v.cliente_id,
+            c.nombre AS cliente_nombre,
+            v.fecha_hora,
+            v.tipo_precio,
+            v.total_venta,
+            COALESCE(pv_agg.descuento_total_aplicado, 0.00) AS descuento_total_aplicado,
+            COALESCE(pv_agg.medios_pago, ARRAY[]::TEXT[]) AS medios_pago,
+            (
+                SELECT COUNT(*)::INT
+                FROM detalle_ventas dv
+                WHERE dv.venta_id = v.id
+            ) AS cantidad_items,
+            v.estado
+        FROM ventas v
+        JOIN turnos_caja tc ON tc.id = v.turno_caja_id
+        JOIN usuarios u ON u.id = v.usuario_id
+        LEFT JOIN clientes c ON c.id = v.cliente_id
+        LEFT JOIN LATERAL (
+            SELECT
+                COALESCE(SUM(pv.descuento_aplicado), 0.00) AS descuento_total_aplicado,
+                ARRAY_AGG(DISTINCT pv.medio_pago::TEXT ORDER BY pv.medio_pago::TEXT) AS medios_pago
+            FROM pagos_venta pv
+            WHERE pv.venta_id = v.id
+        ) pv_agg ON TRUE
+        {where}
+        ORDER BY v.fecha_hora DESC, v.id DESC
+        LIMIT %s OFFSET %s;
+        """
+    ).format(where=where_sql)
+
+    with get_db_cursor() as cur:
+        cur.execute(count_query, params)
+        row_total = cur.fetchone()
+        total = int(row_total["total"]) if row_total else 0
+
+        cur.execute(data_query, [*params, limit, offset])
+        items = cur.fetchall()
+
+    return {
+        "items": items,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "has_more": (offset + len(items)) < total,
+    }
+
+
+def obtener_venta_detalle(
+    venta_id: int,
+    *,
+    solicitante_id: int,
+    es_admin: bool,
+    incluir_costos: bool = False,
+) -> dict[str, Any]:
+    """Devuelve cabecera, ítems y pagos de una venta ocultando costos si no es vista Admin."""
+    with get_db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT
+                v.id,
+                v.turno_caja_id,
+                tc.terminal_id,
+                v.usuario_id,
+                u.username AS usuario_username,
+                v.cliente_id,
+                c.nombre AS cliente_nombre,
+                v.fecha_hora,
+                v.tipo_precio,
+                v.total_venta,
+                v.estado
+            FROM ventas v
+            JOIN turnos_caja tc ON tc.id = v.turno_caja_id
+            JOIN usuarios u ON u.id = v.usuario_id
+            LEFT JOIN clientes c ON c.id = v.cliente_id
+            WHERE v.id = %s;
+            """,
+            (venta_id,),
+        )
+        venta = cur.fetchone()
+        if not venta:
+            raise NotFoundError(
+                f"Venta id={venta_id} no encontrada.",
+                code="SALE_NOT_FOUND",
+            )
+        if not es_admin and venta["usuario_id"] != solicitante_id:
+            raise ForbiddenError(
+                "No tenés permiso para consultar ventas de otro operador.",
+                code="SALE_OWNERSHIP_REQUIRED",
+            )
+
+        col_costo = sql.SQL(", dv.costo_historico") if incluir_costos else sql.SQL("")
+        items_query = sql.SQL(
+            """
+            SELECT
+                dv.id,
+                dv.producto_id,
+                p.nombre AS producto_nombre,
+                dv.promocion_id,
+                pr.nombre AS promocion_nombre,
+                dv.cantidad,
+                dv.precio_unitario_aplicado,
+                dv.subtotal{col_costo}
+            FROM detalle_ventas dv
+            JOIN productos p ON p.id = dv.producto_id
+            LEFT JOIN promociones pr ON pr.id = dv.promocion_id
+            WHERE dv.venta_id = %s
+            ORDER BY dv.id ASC;
+            """
+        ).format(col_costo=col_costo)
+        cur.execute(items_query, (venta_id,))
+        items = cur.fetchall()
+
+        cur.execute(
+            """
+            SELECT id, medio_pago, monto, descuento_aplicado, referencia_posnet
+            FROM pagos_venta
+            WHERE venta_id = %s
+            ORDER BY id ASC;
+            """,
+            (venta_id,),
+        )
+        pagos = cur.fetchall()
+
+    descuento_total = sum(
+        (Decimal(p["descuento_aplicado"]) for p in pagos), Decimal("0.00")
+    ).quantize(Decimal("0.01"))
+    return {
+        **venta,
+        "descuento_total_aplicado": descuento_total,
+        "items": items,
+        "pagos": pagos,
+    }
