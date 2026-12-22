@@ -56,6 +56,8 @@ jobs:
           psql -h localhost -U postgres -d gestion_comercial_test -v ON_ERROR_STOP=1 \
             -f database/migrations/002_idempotency_keys.sql
           psql -h localhost -U postgres -d gestion_comercial_test -v ON_ERROR_STOP=1 \
+            -f database/migrations/003_listados_indices.sql
+          psql -h localhost -U postgres -d gestion_comercial_test -v ON_ERROR_STOP=1 \
             -f database/views_analiticas.sql
 
       - name: Pytest (unitarios, contratos y DB)
