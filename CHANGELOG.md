@@ -4,6 +4,20 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 
 ---
 
+## [1.5.1] - 2026-12-22
+### Corregido
+- **Autorización y concurrencia en turnos (BOLA/IDOR):** `POST /ventas` ahora bloquea el turno con `FOR SHARE` y exige propiedad del operador (salvo `admin`); `POST /caja/turnos/{turno_id}/cerrar` también valida propiedad o rol `admin`.
+- **Recuperación de clave y bajas (`app/services/auth_service.py`):** validación de existencia/estado del token y de `usuarios.activo` antes de ejecutar Argon2id; al dar de baja un operador se expiran y limpian (`token_hash = NULL`) sus solicitudes pendientes o aprobadas.
+- **Catálogo (`app/routers/productos.py`):** los usuarios con rol `cajero` solo pueden listar productos activos (`solo_activos=True`).
+
+### Modificado
+- **Hardening HTTP y CORS (`app/main.py`, `app/config.py`):** versión `1.5.1`, deshabilitación de `/docs`, `/redoc` y `/openapi.json` en `production`, headers defensivos (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Cache-Control: no-store` en `/auth/*`), bloqueo de `CORS_ORIGINS=["*"]` en `staging`/`production`, `expose_headers` para `X-Request-ID` y `X-Idempotent-Replay`, y `/health/ready` sin exponer `current_database()`.
+- **Validaciones de entrada (`app/schemas/`):** formato `[A-Za-z0-9._-]{3,50}` en `CajeroCreateRequest.username` y rechazo de `producto_id` duplicado en `CompraCreate.items` y `LoteDesposteCreate.cortes`.
+- **Dependencias de desarrollo (`pyproject.toml`, `uv.lock`):** reemplazo de `httpx` por `httpx2` para eliminar el `StarletteDeprecationWarning` en `TestClient`.
+
+### Agregado
+- **Tests RBAC y headers (`tests/test_api_contracts.py`):** 4 nuevos tests verificando `401` sin token en rutas privadas, `403` para `cajero` en endpoints `admin`, ocultamiento de costos en `modo_vista="cajero"` y `Cache-Control: no-store` en `/auth/*` (41 tests totales).
+
 ## [1.5.0] - 2026-12-21
 ### Agregado
 - Migración de dependencias a `uv` + `pyproject.toml` + `uv.lock` (declarando `psycopg-pool`).
