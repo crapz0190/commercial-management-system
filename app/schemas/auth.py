@@ -1,4 +1,5 @@
 import re
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
@@ -71,3 +72,79 @@ class ResolverSolicitudRequest(BaseModel):
 class RestablecerClaveRequest(BaseModel):
     token: str = Field(..., min_length=10, max_length=200)
     nueva_password: str = Field(..., min_length=8, max_length=128)
+
+
+# --- Response models ---
+
+
+class MensajeResponse(BaseModel):
+    mensaje: str
+
+
+class UsuarioSesionResponse(BaseModel):
+    id: int
+    nombre: str
+    username: str
+    rol_real: RolUsuario
+    modo_vista: RolUsuario
+
+
+class LoginResponse(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"]
+    usuario: UsuarioSesionResponse
+
+
+class OperadorResponse(BaseModel):
+    id: int
+    nombre: str
+    username: str
+    email: str
+    rol: RolUsuario
+    activo: bool
+    ultimo_acceso: datetime | None
+    creado_en: datetime
+
+
+class OperadorCreadoResponse(BaseModel):
+    id: int
+    nombre: str
+    username: str
+    email: str
+    rol: RolUsuario
+    activo: bool
+    creado_en: datetime
+
+
+class CrearOperadorResponse(BaseModel):
+    mensaje: str
+    operador: OperadorCreadoResponse
+
+
+class OperadorEstadoResponse(BaseModel):
+    id: int
+    username: str
+    rol: RolUsuario
+    activo: bool
+
+
+class CambiarEstadoOperadorResponse(BaseModel):
+    mensaje: str
+    operador: OperadorEstadoResponse
+
+
+class SolicitudPendienteResponse(BaseModel):
+    solicitud_id: int
+    usuario_id: int
+    nombre: str
+    username: str
+    email: str
+    tipo: str
+    estado: Literal["pendiente_aprobacion"]
+    creado_en: datetime
+
+
+class ResolverSolicitudResponse(BaseModel):
+    mensaje: str
+    token_temporal: str | None = None
+    expira_en: datetime | None = None

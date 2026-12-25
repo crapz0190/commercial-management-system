@@ -3,10 +3,17 @@ from fastapi import APIRouter, Request
 from app.core.dependencies import AdminUser
 from app.schemas.auth import (
     CajeroCreateRequest,
+    CambiarEstadoOperadorResponse,
+    CrearOperadorResponse,
     EstadoUsuarioRequest,
     LoginRequest,
+    LoginResponse,
+    MensajeResponse,
+    OperadorResponse,
     ResolverSolicitudRequest,
+    ResolverSolicitudResponse,
     RestablecerClaveRequest,
+    SolicitudPendienteResponse,
     SolicitudRecuperacionRequest,
 )
 from app.services import auth_service
@@ -14,7 +21,7 @@ from app.services import auth_service
 router = APIRouter(prefix="/auth", tags=["Seguridad y Operadores (v1.5)"])
 
 
-@router.post("/login")
+@router.post("/login", response_model=LoginResponse)
 def login(datos: LoginRequest):
     """Autenticación dual por username o email con soporte de cambio de vista."""
     return auth_service.autenticar_usuario(
@@ -24,13 +31,13 @@ def login(datos: LoginRequest):
     )
 
 
-@router.get("/usuarios")
+@router.get("/usuarios", response_model=list[OperadorResponse])
 def listar_operadores(_: AdminUser):
     """Lista todos los operadores registrados (activos e inactivos)."""
     return auth_service.listar_operadores()
 
 
-@router.post("/usuarios", status_code=201)
+@router.post("/usuarios", status_code=201, response_model=CrearOperadorResponse)
 def crear_operador(nuevo: CajeroCreateRequest, request: Request, admin: AdminUser):
     """Alta controlada de cajeros o nuevos administradores por un Admin."""
     return auth_service.crear_operador(
@@ -44,7 +51,10 @@ def crear_operador(nuevo: CajeroCreateRequest, request: Request, admin: AdminUse
     )
 
 
-@router.patch("/usuarios/{usuario_id}/estado")
+@router.patch(
+    "/usuarios/{usuario_id}/estado",
+    response_model=CambiarEstadoOperadorResponse,
+)
 def cambiar_estado_operador(
     usuario_id: int,
     datos: EstadoUsuarioRequest,
@@ -61,19 +71,30 @@ def cambiar_estado_operador(
     )
 
 
-@router.post("/solicitar-recuperacion", status_code=201)
+@router.post(
+    "/solicitar-recuperacion",
+    status_code=201,
+    response_model=MensajeResponse,
+)
 def solicitar_recuperacion_clave(datos: SolicitudRecuperacionRequest):
     """Paso 1: El operador solicita restablecer su clave; queda pendiente de aprobación Admin."""
     return auth_service.solicitar_recuperacion_clave(datos.identificador)
 
 
-@router.get("/solicitudes-pendientes")
+@router.get(
+    "/solicitudes-pendientes",
+    response_model=list[SolicitudPendienteResponse],
+)
 def listar_solicitudes_pendientes(_: AdminUser):
     """Paso 2: El Admin consulta las solicitudes de clave pendientes."""
     return auth_service.listar_solicitudes_pendientes()
 
 
-@router.post("/solicitudes/{solicitud_id}/resolver")
+@router.post(
+    "/solicitudes/{solicitud_id}/resolver",
+    response_model=ResolverSolicitudResponse,
+    response_model_exclude_none=True,
+)
 def resolver_solicitud_seguridad(
     solicitud_id: int,
     decision: ResolverSolicitudRequest,
@@ -90,7 +111,7 @@ def resolver_solicitud_seguridad(
     )
 
 
-@router.post("/restablecer-clave")
+@router.post("/restablecer-clave", response_model=MensajeResponse)
 def restablecer_clave_con_token(datos: RestablecerClaveRequest, request: Request):
     """Paso 4: El operador establece su nueva contraseña Argon2id usando el token aprobado."""
     return auth_service.restablecer_clave_con_token(
