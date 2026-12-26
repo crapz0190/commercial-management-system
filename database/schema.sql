@@ -198,9 +198,9 @@ CREATE TABLE config_medios_pago (
 
 -- Carga inicial de reglas financieras del comercio (Débito 0.8%+IVA=0.97%, Crédito 1.8%+IVA=2.18%)
 INSERT INTO config_medios_pago (medio_pago, descripcion, comision_bancaria_pct, porcentaje_descuento, dias_acreditacion, permite_promociones) VALUES
-    ('efectivo',         'Efectivo en Caja',           0.00, 15.00, 0,  TRUE),
-    ('transferencia',    'Transferencia Bancaria/CVU', 0.00, 10.00, 0,  TRUE),
-    ('debito',           'Tarjeta de Débito (Posnet)', 0.97, 10.00, 1,  TRUE),
+    ('efectivo',         'Efectivo en Caja',           0.00,  0.00, 0,  TRUE),
+    ('transferencia',    'Transferencia Bancaria/CVU', 0.00,  0.00, 0,  TRUE),
+    ('debito',           'Tarjeta de Débito (Posnet)', 0.97,  0.00, 1,  TRUE),
     ('credito_1_cuota',  'Tarjeta Crédito 1 Cuota',    2.18,  0.00, 10, FALSE),
     ('qr',               'Pago QR (Posnet)',           0.97,  0.00, 0,  FALSE),
     ('cuenta_corriente', 'Fiado / Cuenta Corriente',   0.00,  0.00, 0,  FALSE),
