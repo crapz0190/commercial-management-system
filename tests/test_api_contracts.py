@@ -762,3 +762,204 @@ def test_venta_idempotency_key_bordes_replay_409_y_limpieza(monkeypatch) -> None
     assert ventas_service.limpiar_idempotency_keys_expiradas(retencion_horas=48, lote_max=200) == 5
 
 
+def test_filtrado_por_rol_y_modo_vista_cajero_completo(monkeypatch) -> None:
+    from contextlib import contextmanager
+    from datetime import UTC, datetime
+    from decimal import Decimal
+    from typing import Any
+
+    from app.core.dependencies import get_current_user
+    from app.services import caja_bi_service, catalogo_extra_service, clientes_service
+
+    def fake_listar_categorias(*, incluir_margenes: bool = False) -> list[dict[str, Any]]:
+        fila: dict[str, Any] = {"id": 1, "nombre": "Almacén"}
+        if incluir_margenes:
+            fila["margen_default_pct"] = Decimal("30.00")
+        return [fila]
+
+    def fake_listar_medios_pago(
+        *,
+        solo_activos: bool = True,
+        incluir_comisiones: bool = False,
+    ) -> list[dict[str, Any]]:
+        fila: dict[str, Any] = {
+            "medio_pago": "debito",
+            "descripcion": "Tarjeta de débito",
+            "porcentaje_descuento": Decimal("0.00"),
+            "permite_promociones": True,
+            "activo": True,
+        }
+        if incluir_comisiones:
+            fila["comision_bancaria_pct"] = Decimal("1.50")
+            fila["dias_acreditacion"] = 2
+        return [fila]
+
+    def fake_listar_movimientos_caja(
+        *args: object,
+        incluir_comisiones: bool = False,
+        **kwargs: object,
+    ) -> dict[str, Any]:
+        item: dict[str, Any] = {
+            "id": 10,
+            "turno_caja_id": 1,
+            "terminal_id": "PC-1",
+            "usuario_id": 2,
+            "usuario_username": "cajero1",
+            "tipo_movimiento": "gasto_operativo",
+            "categoria_gasto": "limpieza",
+            "descripcion": "Lavandina",
+            "medio_pago": "efectivo",
+            "monto": Decimal("500.00"),
+            "estado": "activa",
+            "movimiento_cuenta_id": None,
+            "anulada_por": None,
+            "anulada_en": None,
+            "motivo_anulacion": None,
+            "fecha_hora": datetime.now(UTC),
+        }
+        if incluir_comisiones:
+            item["comision_pct_aplicada"] = Decimal("0.00")
+        return {"items": [item], "total": 1, "limit": 20, "offset": 0, "has_more": False}
+
+    def fake_registrar_movimiento_caja(
+        *args: object,
+        incluir_comisiones: bool = False,
+        **kwargs: object,
+    ) -> dict[str, Any]:
+        mov: dict[str, Any] = {
+            "id": 11,
+            "turno_caja_id": 1,
+            "terminal_id": "PC-1",
+            "usuario_id": 2,
+            "usuario_username": "cajero1",
+            "tipo_movimiento": "gasto_operativo",
+            "categoria_gasto": None,
+            "descripcion": "Hielo",
+            "medio_pago": "efectivo",
+            "monto": Decimal("500.00"),
+            "estado": "activa",
+            "movimiento_cuenta_id": None,
+            "anulada_por": None,
+            "anulada_en": None,
+            "motivo_anulacion": None,
+            "fecha_hora": datetime.now(UTC),
+        }
+        if incluir_comisiones:
+            mov["comision_pct_aplicada"] = Decimal("0.00")
+        return mov
+
+    def fake_registrar_abono(
+        *args: object,
+        incluir_comisiones: bool = False,
+        **kwargs: object,
+    ) -> dict[str, Any]:
+        resp: dict[str, Any] = {
+            "movimiento_cuenta_id": 5,
+            "movimiento_caja_id": 12,
+            "cliente_id": 1,
+            "turno_caja_id": 1,
+            "medio_pago": "debito",
+            "monto": Decimal("1000.00"),
+            "saldo_anterior": Decimal("2500.00"),
+            "saldo_resultante": Decimal("1500.00"),
+            "fecha_hora": datetime.now(UTC),
+        }
+        if incluir_comisiones:
+            resp["comision_pct_aplicada"] = Decimal("1.50")
+        return resp
+
+    monkeypatch.setattr(catalogo_extra_service, "listar_categorias", fake_listar_categorias)
+    monkeypatch.setattr(catalogo_extra_service, "listar_medios_pago", fake_listar_medios_pago)
+    monkeypatch.setattr(caja_bi_service, "listar_movimientos_caja", fake_listar_movimientos_caja)
+    monkeypatch.setattr(
+        caja_bi_service, "registrar_movimiento_caja", fake_registrar_movimiento_caja
+    )
+    monkeypatch.setattr(clientes_service, "registrar_abono_cliente", fake_registrar_abono)
+
+    casos: list[tuple[dict[str, Any], bool]] = [
+        ({"id": 2, "rol": "cajero", "modo_vista": "cajero"}, False),
+        ({"id": 1, "rol": "admin", "modo_vista": "cajero"}, False),
+        ({"id": 1, "rol": "admin", "modo_vista": "admin"}, True),
+    ]
+    try:
+        for usuario, espera_admin in casos:
+            app.dependency_overrides[get_current_user] = lambda u=usuario: u
+
+            cats = client.get("/categorias").json()
+            assert ("margen_default_pct" in cats[0]) is espera_admin
+
+            mps = client.get("/medios-pago").json()
+            assert ("comision_bancaria_pct" in mps[0]) is espera_admin
+            assert ("dias_acreditacion" in mps[0]) is espera_admin
+
+            movs = client.get("/caja/movimientos").json()["items"]
+            assert ("comision_pct_aplicada" in movs[0]) is espera_admin
+
+            mov_creado = client.post(
+                "/caja/movimientos",
+                json={
+                    "turno_caja_id": 1,
+                    "tipo_movimiento": "gasto_operativo",
+                    "descripcion": "Hielo",
+                    "medio_pago": "efectivo",
+                    "monto": "500.00",
+                },
+            ).json()
+            assert ("comision_pct_aplicada" in mov_creado) is espera_admin
+
+            abono = client.post(
+                "/clientes/1/abonos",
+                json={"turno_caja_id": 1, "medio_pago": "debito", "monto": "1000.00"},
+            ).json()
+            assert ("comision_pct_aplicada" in abono) is espera_admin
+
+        rutas_admin: list[tuple[str, str, dict[str, Any] | None]] = [
+            ("GET", "/compras", None),
+            ("GET", "/bi/resumen-financiero", None),
+            ("GET", "/productos/1/historial-precios", None),
+            ("GET", "/auditoria", None),
+            ("PATCH", "/medios-pago/efectivo", {"porcentaje_descuento": "5.00"}),
+        ]
+        app.dependency_overrides[get_current_user] = lambda: {
+            "id": 1,
+            "rol": "admin",
+            "modo_vista": "cajero",
+        }
+        for metodo, ruta, body in rutas_admin:
+            resp = client.request(metodo, ruta, json=body)
+            assert resp.status_code == 403
+            assert resp.headers["content-type"].startswith("application/problem+json")
+            assert resp.json()["code"] == "ADMIN_VIEW_REQUIRED"
+
+        app.dependency_overrides[get_current_user] = lambda: {
+            "id": 2,
+            "rol": "cajero",
+            "modo_vista": "cajero",
+        }
+        resp_caj = client.get("/compras")
+        assert resp_caj.status_code == 403
+        assert resp_caj.json()["code"] == "ADMIN_REQUIRED"
+    finally:
+        app.dependency_overrides.clear()
+
+    # Verificar que listar_categorias omite margen_default_pct del SQL en vista pública
+    queries_vistas: list[str] = []
+
+    class _SpyCursor:
+        def execute(self, query: Any, params: Any = None) -> None:
+            queries_vistas.append(repr(query))
+
+        def fetchall(self) -> list[dict[str, Any]]:
+            return []
+
+    @contextmanager
+    def _spy_ctx():
+        yield _SpyCursor()
+
+    monkeypatch.undo()
+    monkeypatch.setattr(catalogo_extra_service, "get_db_cursor", _spy_ctx)
+    catalogo_extra_service.listar_categorias(incluir_margenes=False)
+    catalogo_extra_service.listar_categorias(incluir_margenes=True)
+    assert "margen_default_pct" not in queries_vistas[0]
+    assert "margen_default_pct" in queries_vistas[1]
+

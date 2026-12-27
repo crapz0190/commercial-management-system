@@ -21,15 +21,15 @@ def _escapar_like(valor: str) -> str:
     return valor.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def listar_categorias() -> list[dict[str, Any]]:
+def listar_categorias(*, incluir_margenes: bool = False) -> list[dict[str, Any]]:
+    cols = (
+        sql.SQL("id, nombre, margen_default_pct")
+        if incluir_margenes
+        else sql.SQL("id, nombre")
+    )
+    query = sql.SQL("SELECT {cols} FROM categorias ORDER BY nombre ASC;").format(cols=cols)
     with get_db_cursor() as cur:
-        cur.execute(
-            """
-            SELECT id, nombre, margen_default_pct
-            FROM categorias
-            ORDER BY nombre ASC;
-            """
-        )
+        cur.execute(query)
         return cur.fetchall()
 
 

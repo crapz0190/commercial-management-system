@@ -11,8 +11,9 @@ from app.core.openapi import (
     NOT_FOUND_RESPONSE,
 )
 from app.schemas.catalogo_extra import (
+    CategoriaAdminResponse,
     CategoriaCreate,
-    CategoriaResponse,
+    CategoriaPublicResponse,
     CategoriaUpdate,
     MedioPagoAdminResponse,
     MedioPagoPublicResponse,
@@ -32,18 +33,24 @@ router = APIRouter(
 )
 
 
-def _puede_ver_comisiones(user: dict[str, Any]) -> bool:
+def _es_vista_admin(user: dict[str, Any]) -> bool:
     return bool(user["rol"] == "admin" and user["modo_vista"] == "admin")
 
 
-@router.get("/categorias", response_model=list[CategoriaResponse])
-def listar_categorias(_: CurrentUser):
-    return catalogo_extra_service.listar_categorias()
+@router.get(
+    "/categorias",
+    response_model=list[CategoriaAdminResponse | CategoriaPublicResponse],
+)
+def listar_categorias(user: CurrentUser):
+    """Lista categorías ocultando margen_default_pct fuera de rol/modo admin."""
+    return catalogo_extra_service.listar_categorias(
+        incluir_margenes=_es_vista_admin(user),
+    )
 
 
 @router.post(
     "/categorias",
-    response_model=CategoriaResponse,
+    response_model=CategoriaAdminResponse,
     status_code=status.HTTP_201_CREATED,
     responses={**ADMIN_RESPONSES, **CONFLICT_RESPONSE},
 )
@@ -57,7 +64,7 @@ def crear_categoria(datos: CategoriaCreate, request: Request, admin: AdminUser):
 
 @router.patch(
     "/categorias/{categoria_id}",
-    response_model=CategoriaResponse,
+    response_model=CategoriaAdminResponse,
     responses={**ADMIN_RESPONSES, **NOT_FOUND_RESPONSE, **CONFLICT_RESPONSE},
 )
 def actualizar_categoria(
@@ -130,7 +137,7 @@ def listar_medios_pago(
 ):
     return catalogo_extra_service.listar_medios_pago(
         solo_activos=solo_activos if user["rol"] == "admin" else True,
-        incluir_comisiones=_puede_ver_comisiones(user),
+        incluir_comisiones=_es_vista_admin(user),
     )
 
 

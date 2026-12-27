@@ -64,6 +64,11 @@ def require_admin(
             "Acción restringida exclusivamente a Administradores.",
             code="ADMIN_REQUIRED",
         )
+    if current_user["modo_vista"] != "admin":
+        raise ForbiddenError(
+            "Cambiá a modo vista admin para acceder a esta operación.",
+            code="ADMIN_VIEW_REQUIRED",
+        )
     return current_user
 
 

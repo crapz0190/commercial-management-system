@@ -56,12 +56,15 @@ class CategoriaUpdate(BaseModel):
         return self
 
 
-class CategoriaResponse(BaseModel):
+class CategoriaPublicResponse(BaseModel):
     id: int
     nombre: str
-    margen_default_pct: Decimal
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class CategoriaAdminResponse(CategoriaPublicResponse):
+    margen_default_pct: Decimal
 
 
 class ProveedorCreate(BaseModel):

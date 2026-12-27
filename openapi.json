@@ -3312,6 +3312,7 @@
           "Catálogo, Promociones y Medios de Pago"
         ],
         "summary": "Listar Categorias",
+        "description": "Lista categorías ocultando margen_default_pct fuera de rol/modo admin.",
         "operationId": "listar_categorias_categorias_get",
         "responses": {
           "200": {
@@ -3320,7 +3321,14 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/CategoriaResponse"
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/CategoriaAdminResponse"
+                      },
+                      {
+                        "$ref": "#/components/schemas/CategoriaPublicResponse"
+                      }
+                    ]
                   },
                   "type": "array",
                   "title": "Response Listar Categorias Categorias Get"
@@ -3377,7 +3385,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CategoriaResponse"
+                  "$ref": "#/components/schemas/CategoriaAdminResponse"
                 }
               }
             }
@@ -3470,7 +3478,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CategoriaResponse"
+                  "$ref": "#/components/schemas/CategoriaAdminResponse"
                 }
               }
             }
@@ -5904,6 +5912,29 @@
         ],
         "title": "CambiarEstadoOperadorResponse"
       },
+      "CategoriaAdminResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "margen_default_pct": {
+            "type": "string",
+            "title": "Margen Default Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "nombre",
+          "margen_default_pct"
+        ],
+        "title": "CategoriaAdminResponse"
+      },
       "CategoriaCreate": {
         "properties": {
           "nombre": {
@@ -5933,7 +5964,7 @@
         ],
         "title": "CategoriaCreate"
       },
-      "CategoriaResponse": {
+      "CategoriaPublicResponse": {
         "properties": {
           "id": {
             "type": "integer",
@@ -5942,19 +5973,14 @@
           "nombre": {
             "type": "string",
             "title": "Nombre"
-          },
-          "margen_default_pct": {
-            "type": "string",
-            "title": "Margen Default Pct"
           }
         },
         "type": "object",
         "required": [
           "id",
-          "nombre",
-          "margen_default_pct"
+          "nombre"
         ],
-        "title": "CategoriaResponse"
+        "title": "CategoriaPublicResponse"
       },
       "CategoriaUpdate": {
         "properties": {
