@@ -198,9 +198,30 @@ def test_admin_en_modo_vista_cajero_no_recibe_costos(monkeypatch) -> None:
     assert resp.headers.get("x-frame-options") == "DENY"
 
 
-def test_headers_no_store_en_auth_y_health_ready_sin_info_db() -> None:
+def test_headers_no_store_en_auth_y_health_ready_sin_info_db(monkeypatch) -> None:
+    from contextlib import contextmanager
+
+    from app import main as app_main
+
+    @contextmanager
+    def fake_cursor():
+        class _Cur:
+            def execute(self, _sql: str) -> None:
+                pass
+
+            def fetchone(self) -> tuple[int]:
+                return (1,)
+
+        yield _Cur()
+
     resp_auth = client.post("/auth/login", json={"identificador": " ", "password": "x"})
     assert resp_auth.headers.get("cache-control") == "no-store"
+
+    monkeypatch.setattr(app_main, "get_db_cursor", fake_cursor)
+    resp_ready = client.get("/health/ready")
+    assert resp_ready.status_code == 200
+    assert resp_ready.json() == {"status": "ready"}
+
 
 def test_nuevas_rutas_listado_y_detalle_en_openapi() -> None:
     paths = app.openapi()["paths"]
@@ -279,6 +300,7 @@ def test_detalle_venta_oculta_costo_en_vista_cajero_y_lo_muestra_en_admin(monkey
             "promocion_id": None,
             "promocion_nombre": None,
             "cantidad": Decimal("1.000"),
+            "precio_lista_unitario": Decimal("2250.00"),
             "precio_unitario_aplicado": Decimal("2250.00"),
             "subtotal": Decimal("2250.00"),
         }
@@ -304,6 +326,7 @@ def test_detalle_venta_oculta_costo_en_vista_cajero_y_lo_muestra_en_admin(monkey
                     "medio_pago": "efectivo",
                     "monto": Decimal("2250.00"),
                     "descuento_aplicado": Decimal("0.00"),
+                    "comision_pct_aplicada": Decimal("0.00"),
                     "referencia_posnet": None,
                 }
             ],
@@ -380,3 +403,39 @@ def test_anular_venta_y_compra_requieren_admin() -> None:
         assert resp_c.json()["code"] == "ADMIN_REQUIRED"
     finally:
         app.dependency_overrides.clear()
+
+
+def test_auth_me_sin_token_devuelve_401_y_con_sesion_rehidrata_contrato() -> None:
+    from app.core.dependencies import get_current_user
+
+    assert "/auth/me" in app.openapi()["paths"]
+
+    resp_401 = client.get("/auth/me")
+    assert resp_401.status_code == 401
+    assert resp_401.headers.get("cache-control") == "no-store"
+    assert resp_401.json()["code"] == "AUTH_TOKEN_MISSING"
+
+    app.dependency_overrides[get_current_user] = lambda: {
+        "id": 1,
+        "nombre": "Admin Demo",
+        "username": "admin",
+        "email": "admin@local.dev",
+        "rol": "admin",
+        "activo": True,
+        "token_version": 2,
+        "modo_vista": "cajero",
+    }
+    try:
+        resp_200 = client.get("/auth/me")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert resp_200.status_code == 200
+    assert resp_200.headers.get("cache-control") == "no-store"
+    assert resp_200.json() == {
+        "id": 1,
+        "nombre": "Admin Demo",
+        "username": "admin",
+        "rol_real": "admin",
+        "modo_vista": "cajero",
+    }
