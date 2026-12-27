@@ -1,4 +1,4 @@
-# Sistema de Gestión Comercial (Backend API v1.8.0)
+# Sistema de Gestión Comercial (Backend API v1.9.0)
 
 Backend API REST multi-terminal desarrollado con **FastAPI** y **PostgreSQL 15+** para la gestión operativa de un comercio polirubro (almacén, bebidas, carnicería/desposte, verdulería, fiambrería, cuentas corrientes y analítica BI).
 
@@ -39,16 +39,16 @@ Documentación interactiva disponible en `http://127.0.0.1:8000/docs`.
 
 ## Variables de entorno clave (`.env`)
 
-| Variable | Uso | Default |
-| :--- | :--- | :--- |
-| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Conexión PostgreSQL | `localhost`, `5432`, `gestion_comercial_db`, `postgres`, `""` |
-| `DB_POOL_MIN_SIZE`, `DB_POOL_MAX_SIZE`, `DB_POOL_TIMEOUT` | Configuración del pool | `2`, `10`, `10.0` |
-| `DB_CONNECT_TIMEOUT`, `DB_LOCK_TIMEOUT_MS`, `DB_STATEMENT_TIMEOUT_MS` | Timeouts de red y consultas | `5`, `5000`, `15000` |
-| `APP_ENV` | `development`, `staging` o `production` | `development` |
-| `ROUNDING_MULTIPLE` | Múltiplo de redondeo comercial al alza | `50` |
-| `BALANZA_IMPORTE_EN_CENTAVOS` | Interpreta etiquetas prefijo `21` en centavos | `false` |
-| `CORS_ORIGINS` | Lista JSON de orígenes permitidos | `[]` |
-| `JWT_SECRET_KEY`, `JWT_ALGORITHM`, `JWT_EXPIRE_MINUTES` | Firma y vigencia JWT | clave dev, `HS256`, `30` |
+| Variable                                                              | Uso                                           | Default                                                       |
+| :-------------------------------------------------------------------- | :-------------------------------------------- | :------------------------------------------------------------ |
+| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`             | Conexión PostgreSQL                           | `localhost`, `5432`, `gestion_comercial_db`, `postgres`, `""` |
+| `DB_POOL_MIN_SIZE`, `DB_POOL_MAX_SIZE`, `DB_POOL_TIMEOUT`             | Configuración del pool                        | `2`, `10`, `10.0`                                             |
+| `DB_CONNECT_TIMEOUT`, `DB_LOCK_TIMEOUT_MS`, `DB_STATEMENT_TIMEOUT_MS` | Timeouts de red y consultas                   | `5`, `5000`, `15000`                                          |
+| `APP_ENV`                                                             | `development`, `staging` o `production`       | `development`                                                 |
+| `ROUNDING_MULTIPLE`                                                   | Múltiplo de redondeo comercial al alza        | `50`                                                          |
+| `BALANZA_IMPORTE_EN_CENTAVOS`                                         | Interpreta etiquetas prefijo `21` en centavos | `false`                                                       |
+| `CORS_ORIGINS`                                                        | Lista JSON de orígenes permitidos             | `[]`                                                          |
+| `JWT_SECRET_KEY`, `JWT_ALGORITHM`, `JWT_EXPIRE_MINUTES`               | Firma y vigencia JWT                          | clave dev, `HS256`, `30`                                      |
 
 ## Reglas de negocio y arquitectura
 
