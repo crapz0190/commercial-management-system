@@ -590,3 +590,175 @@ def test_errores_rfc9457_404_405_503_y_500_con_trace_id(monkeypatch) -> None:
     assert exception_handlers.request_id_ctx.get() == "-"
 
 
+def test_venta_idempotency_key_bordes_replay_409_y_limpieza(monkeypatch) -> None:
+    from contextlib import contextmanager
+    from datetime import UTC, datetime
+    from decimal import Decimal
+    from typing import Any
+
+    import pytest
+
+    from app.core.dependencies import get_current_user
+    from app.core.exceptions import ConflictError
+    from app.schemas.ventas import VentaCreate
+    from app.services import ventas_service
+
+    payload = {
+        "turno_caja_id": 1,
+        "tipo_precio": "minorista",
+        "items": [{"producto_id": 1, "cantidad": "1.000"}],
+        "pagos": [{"medio_pago": "efectivo", "monto": "100.00"}],
+    }
+    venta_ok: dict[str, Any] = {
+        "id": 42,
+        "turno_caja_id": 1,
+        "usuario_id": 2,
+        "cliente_id": None,
+        "tipo_precio": "minorista",
+        "total_venta": Decimal("100.00"),
+        "descuento_total_aplicado": Decimal("0.00"),
+        "estado": "completada",
+        "fecha_hora": datetime.now(UTC),
+        "items": [
+            {
+                "producto_id": 1,
+                "nombre": "Producto Test",
+                "cantidad": Decimal("1.000"),
+                "precio_lista_unitario": Decimal("100.00"),
+                "precio_unitario_aplicado": Decimal("100.00"),
+                "promocion_id": None,
+                "descuento_medio_pago_aplicado": Decimal("0.00"),
+                "subtotal": Decimal("100.00"),
+            }
+        ],
+    }
+
+    # 1. Contrato OpenAPI para Idempotency-Key y X-Idempotent-Replay
+    op = app.openapi()["paths"]["/ventas"]["post"]
+    params = op["parameters"]
+    assert any(p["name"] == "Idempotency-Key" and p["in"] == "header" for p in params)
+    assert "X-Idempotent-Replay" in op["responses"]["201"]["headers"]
+
+    # 2. Validaciones de longitud/formato y emisión de X-Idempotent-Replay
+    replay_flag = {"valor": False}
+
+    def fake_registrar(*args: object, **kwargs: object) -> tuple[dict[str, Any], bool]:
+        return venta_ok, replay_flag["valor"]
+
+    monkeypatch.setattr(ventas_service, "registrar_venta", fake_registrar)
+    app.dependency_overrides[get_current_user] = lambda: {
+        "id": 2,
+        "rol": "cajero",
+        "modo_vista": "cajero",
+    }
+    try:
+        for clave_mala in ("   ", "a" * 7, "a" * 129, "clave mala"):
+            resp_bad = client.post(
+                "/ventas",
+                json=payload,
+                headers={"Idempotency-Key": clave_mala},
+            )
+            assert resp_bad.status_code == 400
+            assert resp_bad.json()["code"] == "INVALID_IDEMPOTENCY_KEY"
+
+        for clave_ok in ("a" * 8, "b" * 128):
+            replay_flag["valor"] = False
+            resp_new = client.post(
+                "/ventas",
+                json=payload,
+                headers={"Idempotency-Key": clave_ok},
+            )
+            assert resp_new.status_code == 201
+            assert "x-idempotent-replay" not in resp_new.headers
+
+        replay_flag["valor"] = True
+        resp_rep = client.post(
+            "/ventas",
+            json=payload,
+            headers={"Idempotency-Key": "venta-replay-0001"},
+        )
+        assert resp_rep.status_code == 201
+        assert resp_rep.headers["x-idempotent-replay"] == "true"
+    finally:
+        app.dependency_overrides.clear()
+
+    # 3. Ramas reales de registrar_venta: 409 mismatch, 409 in progress y replay
+    monkeypatch.undo()
+    datos = VentaCreate.model_validate(payload)
+    req_hash = ventas_service._hash_payload_venta(datos)
+    venta_json = {
+        **venta_ok,
+        "total_venta": "100.00",
+        "descuento_total_aplicado": "0.00",
+        "fecha_hora": venta_ok["fecha_hora"].isoformat(),
+        "items": [
+            {
+                **venta_ok["items"][0],
+                "cantidad": "1.000",
+                "precio_lista_unitario": "100.00",
+                "precio_unitario_aplicado": "100.00",
+                "descuento_medio_pago_aplicado": "0.00",
+                "subtotal": "100.00",
+            }
+        ],
+    }
+
+    def _mock_cursor(filas: list[dict[str, Any] | None], rowcount: int = 0) -> Any:
+        class _FakeCursor:
+            def __init__(self) -> None:
+                self._i = 0
+                self.rowcount = rowcount
+
+            def execute(self, query: Any, params: Any = None) -> None:
+                pass
+
+            def fetchone(self) -> dict[str, Any] | None:
+                val = filas[self._i]
+                self._i += 1
+                return val
+
+        @contextmanager
+        def _ctx():
+            yield _FakeCursor()
+
+        return _ctx
+
+    monkeypatch.setattr(
+        ventas_service,
+        "get_db_cursor",
+        _mock_cursor([None, {"request_hash": "0" * 64, "response_json": venta_json}]),
+    )
+    with pytest.raises(ConflictError) as exc_mismatch:
+        ventas_service.registrar_venta(datos, usuario_id=2, idempotency_key="clave-test-0001")
+    assert exc_mismatch.value.code == "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
+
+    monkeypatch.setattr(
+        ventas_service,
+        "get_db_cursor",
+        _mock_cursor([None, {"request_hash": req_hash, "response_json": None}]),
+    )
+    with pytest.raises(ConflictError) as exc_prog:
+        ventas_service.registrar_venta(datos, usuario_id=2, idempotency_key="clave-test-0001")
+    assert exc_prog.value.code == "IDEMPOTENCY_KEY_IN_PROGRESS"
+
+    monkeypatch.setattr(
+        ventas_service,
+        "get_db_cursor",
+        _mock_cursor([None, {"request_hash": req_hash, "response_json": venta_json}]),
+    )
+    res_rep, es_replay = ventas_service.registrar_venta(
+        datos, usuario_id=2, idempotency_key="clave-test-0001"
+    )
+    assert es_replay is True
+    assert res_rep["id"] == 42
+
+    # 4. Validaciones y retorno de limpieza de claves expiradas
+    with pytest.raises(ValueError):
+        ventas_service.limpiar_idempotency_keys_expiradas(retencion_horas=12)
+    with pytest.raises(ValueError):
+        ventas_service.limpiar_idempotency_keys_expiradas(lote_max=0)
+
+    monkeypatch.setattr(ventas_service, "get_db_cursor", _mock_cursor([], rowcount=5))
+    assert ventas_service.limpiar_idempotency_keys_expiradas(retencion_horas=48, lote_max=200) == 5
+
+

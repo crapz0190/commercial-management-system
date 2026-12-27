@@ -1340,8 +1340,13 @@
                   "type": "null"
                 }
               ],
+              "description": "Clave opcional de idempotencia por usuario (8 a 128 caracteres [A-Za-z0-9._-]).",
+              "examples": [
+                "venta-pc1-20261227-0001"
+              ],
               "title": "Idempotency-Key"
-            }
+            },
+            "description": "Clave opcional de idempotencia por usuario (8 a 128 caracteres [A-Za-z0-9._-])."
           }
         ],
         "requestBody": {
@@ -1361,6 +1366,17 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/VentaResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Idempotent-Replay": {
+                "description": "Presente con valor 'true' cuando la respuesta proviene de un reintento idempotente ya registrado.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "true"
+                  ]
                 }
               }
             }

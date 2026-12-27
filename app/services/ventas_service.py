@@ -962,3 +962,33 @@ def anular_venta(
         "cuenta_corriente_revertida": total_revertido_cuenta,
         "turno_estaba_cerrado": turno_cerrado,
     }
+
+def limpiar_idempotency_keys_expiradas(
+    *,
+    retencion_horas: int = 168,
+    lote_max: int = 1000,
+) -> int:
+    """Elimina claves de idempotencia vencidas en lotes acotados sin bloquear ventas activas."""
+    if retencion_horas < 24:
+        raise ValueError("retencion_horas debe ser al menos 24 para proteger reintentos.")
+    if lote_max < 1 or lote_max > 10000:
+        raise ValueError("lote_max debe estar entre 1 y 10000.")
+
+    with get_db_cursor() as cur:
+        cur.execute(
+            """
+            WITH vencidas AS (
+                SELECT ctid
+                FROM idempotency_keys
+                WHERE creado_en < NOW() - make_interval(hours => %s)
+                ORDER BY creado_en ASC
+                LIMIT %s
+                FOR UPDATE SKIP LOCKED
+            )
+            DELETE FROM idempotency_keys ik
+            USING vencidas v
+            WHERE ik.ctid = v.ctid;
+            """,
+            (retencion_horas, lote_max),
+        )
+        return max(cur.rowcount, 0)

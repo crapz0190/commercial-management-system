@@ -93,20 +93,45 @@ def obtener_venta(
     "",
     response_model=VentaResponse,
     status_code=status.HTTP_201_CREATED,
-    responses={**BAD_REQUEST_RESPONSE, **NOT_FOUND_RESPONSE, **CONFLICT_RESPONSE},
+    responses={
+        201: {
+            "headers": {
+                "X-Idempotent-Replay": {
+                    "description": (
+                        "Presente con valor 'true' cuando la respuesta proviene de un "
+                        "reintento idempotente ya registrado."
+                    ),
+                    "schema": {"type": "string", "enum": ["true"]},
+                }
+            }
+        },
+        **BAD_REQUEST_RESPONSE,
+        **NOT_FOUND_RESPONSE,
+        **CONFLICT_RESPONSE,
+    },
 )
 def crear_venta(
     datos: VentaCreate,
     request: Request,
     response: Response,
     user: CurrentUser,
-    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    idempotency_key: Annotated[
+        str | None,
+        Header(
+            alias="Idempotency-Key",
+            description=(
+                "Clave opcional de idempotencia por usuario "
+                "(8 a 128 caracteres [A-Za-z0-9._-])."
+            ),
+            examples=["venta-pc1-20261227-0001"],
+        ),
+    ] = None,
 ):
     """Registra una venta concurrente con soporte opcional de Idempotency-Key."""
     clave_limpia: str | None = None
     if idempotency_key is not None:
         clave_limpia = idempotency_key.strip()
-        if not _SAFE_IDEMPOTENCY_KEY.match(clave_limpia):
+        if not _SAFE_IDEMPOTENCY_KEY.fullmatch(clave_limpia):
             raise BusinessRuleError(
                 "Idempotency-Key inválida: usa entre 8 y 128 caracteres [A-Za-z0-9._-].",
                 code="INVALID_IDEMPOTENCY_KEY",
