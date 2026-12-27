@@ -63,7 +63,8 @@ Documentación interactiva disponible en `http://127.0.0.1:8000/docs`.
 
 - **Sistema:** `GET /health/live`, `GET /health/ready` (`GET /health` alias deprecado)
 - **Seguridad:** `POST /auth/login`, `GET/POST /auth/usuarios`, `PATCH /auth/usuarios/{usuario_id}/estado`, `POST /auth/solicitar-recuperacion`, `GET /auth/solicitudes-pendientes`, `POST /auth/solicitudes/{solicitud_id}/resolver`, `POST /auth/restablecer-clave`
-- **Catálogo y balanza:** `GET/POST /productos`, `GET /productos/escanear/{codigo}`, `PATCH /productos/{producto_id}`, `GET /productos/{producto_id}/historial-precios`, `GET/POST /categorias`, `PATCH /categorias/{categoria_id}`, `GET/POST /proveedores`, `PATCH /proveedores/{proveedor_id}`, `GET /medios-pago`, `PATCH /medios-pago/{medio_pago}`, `GET/POST /promociones`, `PATCH /promociones/{promocion_id}`, `GET/POST /ajustes-stock`
+- **Catálogo y balanza:** `GET/POST /productos`, `GET /productos/escanear/{codigo}`, `PATCH /productos/{producto_id}`, `GET /productos/{producto_id}/historial-precios`, `GET/POST /categorias`, `PATCH /categorias/{categoria_id}`, `GET/POST /proveedores`, `PATCH /proveedores/{proveedor_id}`, `GET /medios-pago`, `PATCH /medios-pago/{medio_pago}` (`medio_pago` es el slug textual `^[A-Za-z0-9_]{2,20}$` devuelto por `GET /medios-pago`, no un ID numérico; se normaliza a minúsculas), `GET/POST /promociones`, `PATCH /promociones/{promocion_id}`, `GET/POST /ajustes-stock`
+
 - **Clientes y cuenta corriente:** `GET/POST /clientes`, `GET/PATCH /clientes/{cliente_id}`, `GET /clientes/{cliente_id}/movimientos`, `POST /clientes/{cliente_id}/abonos`
 - **Ventas:** `GET/POST /ventas`, `GET /ventas/{venta_id}`, `POST /ventas/{venta_id}/anular`
 - **Compras y desposte:** `GET/POST /compras`, `GET /compras/{compra_id}`, `POST /compras/{compra_id}/anular`, `GET/POST /compras/desposte`, `GET /compras/desposte/{lote_id}`
