@@ -172,6 +172,12 @@ def registrar_compra(
                     ),
                 )
 
+                productos_db[item.producto_id] = {
+                    **prod,
+                    "costo_unitario_actual": costo_real,
+                    "precio_minorista": nuevo_precio_minorista,
+                }
+
             registrar_auditoria(
                 cur,
                 usuario_id=usuario_id,
@@ -346,6 +352,12 @@ def registrar_lote_desposte(
                 ),
             )
 
+            productos_db[corte.producto_id] = {
+                **prod,
+                "costo_unitario_actual": costo_kg_limpio,
+                "precio_minorista": precio_confirmado,
+            }
+
             cortes_resp.append(
                 {
                     "producto_id": corte.producto_id,
@@ -370,6 +382,7 @@ def registrar_lote_desposte(
             ip_origen=ip_origen,
         )
         return {**lote, "cortes": cortes_resp}
+
 
 def _validar_rango_fechas(fecha_desde: date | None, fecha_hasta: date | None) -> None:
     if fecha_desde is not None and fecha_hasta is not None and fecha_desde > fecha_hasta:
@@ -677,6 +690,7 @@ def obtener_lote_desposte_detalle(lote_id: int) -> dict[str, Any]:
         cortes = cur.fetchall()
 
     return {**lote, "cantidad_cortes": len(cortes), "cortes": cortes}
+
 
 def anular_compra(
     compra_id: int,

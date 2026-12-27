@@ -2,7 +2,7 @@ name: CI Backend
 
 on:
   push:
-    branches: [main, "refactor/**"]
+    branches: [main, "refactor/**", "chore/**"]
   pull_request:
     branches: [main]
 
@@ -83,3 +83,6 @@ jobs:
 
       - name: Pytest (unitarios, contratos y DB)
         run: uv run pytest -v
+
+      - name: Verificar build de imagen Docker
+        run: docker build -t polirubro-api:ci .
