@@ -1,12 +1,13 @@
 import hashlib
 import json
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 import psycopg
 from psycopg import sql
 
+from app.core.dates import TZ_AR as _TZ_AR
 from app.core.exceptions import (
     AppError,
     BusinessRuleError,
@@ -561,8 +562,6 @@ def registrar_venta(
             )
         return resultado, False
 
-_TZ_AR = timezone(timedelta(hours=-3))
-
 
 def listar_ventas(
     *,
@@ -729,11 +728,16 @@ def obtener_venta_detalle(
                 v.fecha_hora,
                 v.tipo_precio,
                 v.total_venta,
-                v.estado
+                v.estado,
+                v.anulada_por,
+                ua.username AS anulada_por_username,
+                v.anulada_en,
+                v.motivo_anulacion
             FROM ventas v
             JOIN turnos_caja tc ON tc.id = v.turno_caja_id
             JOIN usuarios u ON u.id = v.usuario_id
             LEFT JOIN clientes c ON c.id = v.cliente_id
+            LEFT JOIN usuarios ua ON ua.id = v.anulada_por
             WHERE v.id = %s;
             """,
             (venta_id,),
@@ -760,6 +764,8 @@ def obtener_venta_detalle(
                 dv.promocion_id,
                 pr.nombre AS promocion_nombre,
                 dv.cantidad,
+                dv.precio_lista_unitario,
+                dv.descuento_medio_pago AS descuento_medio_pago_aplicado,
                 dv.precio_unitario_aplicado,
                 dv.subtotal{col_costo}
             FROM detalle_ventas dv
@@ -772,15 +778,16 @@ def obtener_venta_detalle(
         cur.execute(items_query, (venta_id,))
         items = cur.fetchall()
 
-        cur.execute(
+        col_comision = sql.SQL(", comision_pct_aplicada") if incluir_costos else sql.SQL("")
+        pagos_query = sql.SQL(
             """
-            SELECT id, medio_pago, monto, descuento_aplicado, referencia_posnet
+            SELECT id, medio_pago, monto, descuento_aplicado{col_comision}, referencia_posnet
             FROM pagos_venta
             WHERE venta_id = %s
             ORDER BY id ASC;
-            """,
-            (venta_id,),
-        )
+            """
+        ).format(col_comision=col_comision)
+        cur.execute(pagos_query, (venta_id,))
         pagos = cur.fetchall()
 
     descuento_total = sum(

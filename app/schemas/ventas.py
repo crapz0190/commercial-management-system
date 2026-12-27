@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
@@ -5,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 TipoPrecio = Literal["minorista", "mayorista"]
+_SAFE_MEDIO_PAGO = re.compile(r"^[a-z0-9_]{2,20}$")
 
 
 class ItemVentaInput(BaseModel):
@@ -25,7 +27,12 @@ class PagoVentaInput(BaseModel):
     @field_validator("medio_pago")
     @classmethod
     def normalizar_medio_pago(cls, v: str) -> str:
-        return v.strip().lower()
+        limpio = v.strip().lower()
+        if not _SAFE_MEDIO_PAGO.fullmatch(limpio):
+            raise ValueError(
+                "El medio_pago debe usar 2-20 caracteres en minúscula [a-z0-9_]."
+            )
+        return limpio
 
 
 class VentaCreate(BaseModel):
@@ -100,12 +107,16 @@ class VentasPageResponse(BaseModel):
     has_more: bool
 
 
-class PagoVentaDetalleResponse(BaseModel):
+class PagoVentaDetallePublicResponse(BaseModel):
     id: int
     medio_pago: str
     monto: Decimal
     descuento_aplicado: Decimal
     referencia_posnet: str | None = None
+
+
+class PagoVentaDetalleAdminResponse(PagoVentaDetallePublicResponse):
+    comision_pct_aplicada: Decimal
 
 
 class LineaVentaDetallePublicResponse(BaseModel):
@@ -115,6 +126,8 @@ class LineaVentaDetallePublicResponse(BaseModel):
     promocion_id: int | None = None
     promocion_nombre: str | None = None
     cantidad: Decimal
+    precio_lista_unitario: Decimal
+    descuento_medio_pago_aplicado: Decimal = Decimal("0.00")
     precio_unitario_aplicado: Decimal
     subtotal: Decimal
 
@@ -136,15 +149,20 @@ class _VentaDetalleBase(BaseModel):
     total_venta: Decimal
     descuento_total_aplicado: Decimal
     estado: EstadoVenta
-    pagos: list[PagoVentaDetalleResponse]
+    anulada_por: int | None = None
+    anulada_por_username: str | None = None
+    anulada_en: datetime | None = None
+    motivo_anulacion: str | None = None
 
 
 class VentaDetallePublicResponse(_VentaDetalleBase):
     items: list[LineaVentaDetallePublicResponse]
+    pagos: list[PagoVentaDetallePublicResponse]
 
 
 class VentaDetalleAdminResponse(_VentaDetalleBase):
     items: list[LineaVentaDetalleAdminResponse]
+    pagos: list[PagoVentaDetalleAdminResponse]
 
 class VentaAnularRequest(BaseModel):
     motivo: str = Field(..., min_length=5, max_length=250)

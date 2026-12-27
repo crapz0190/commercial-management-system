@@ -6,6 +6,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 NivelConfianza = Literal["habilitado_fiado", "solo_saldo_favor", "bloqueado"]
 MedioPagoAbono = Literal["efectivo", "transferencia", "debito", "credito_1_cuota", "qr"]
+TipoMovimientoCuenta = Literal[
+    "cargo_fiado",
+    "abono_pago",
+    "saldo_favor_devolucion",
+    "uso_saldo_favor",
+    "reversion_anulacion",
+]
 
 
 def _limpiar_opcional(valor: str | None) -> str | None:
@@ -98,7 +105,7 @@ class MovimientoCuentaResponse(BaseModel):
     turno_caja_id: int
     usuario_id: int
     usuario_username: str
-    tipo_movimiento: str
+    tipo_movimiento: TipoMovimientoCuenta
     monto: Decimal
     saldo_resultante: Decimal
     observacion: str | None = None
@@ -127,7 +134,7 @@ class AbonoClienteCreate(BaseModel):
         return _limpiar_opcional(v)
 
 
-class AbonoClienteResponse(BaseModel):
+class AbonoClientePublicResponse(BaseModel):
     movimiento_cuenta_id: int
     movimiento_caja_id: int
     cliente_id: int
@@ -136,5 +143,9 @@ class AbonoClienteResponse(BaseModel):
     monto: Decimal
     saldo_anterior: Decimal
     saldo_resultante: Decimal
-    comision_pct_aplicada: Decimal
     fecha_hora: datetime
+
+
+class AbonoClienteAdminResponse(AbonoClientePublicResponse):
+    comision_pct_aplicada: Decimal
+

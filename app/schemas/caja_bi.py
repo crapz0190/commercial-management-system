@@ -8,6 +8,8 @@ TerminalID = Literal["PC-1", "PC-2", "PC-3"]
 TipoMovimientoCajaManual = Literal["gasto_operativo", "retiro_dueno"]
 MedioPagoCaja = Literal["efectivo", "transferencia", "debito", "credito_1_cuota", "qr"]
 EstadoMovimientoCaja = Literal["activa", "anulada"]
+EstadoTurnoCaja = Literal["abierta", "cerrada"]
+TipoMovimientoCaja = Literal["gasto_operativo", "retiro_dueno", "cobro_fiado"]
 
 
 class AperturaCajaRequest(BaseModel):
@@ -28,7 +30,7 @@ class TurnoCajaResponse(BaseModel):
     monto_inicial_efectivo: Decimal
     fecha_cierre: datetime | None = None
     efectivo_declarado_cierre: Decimal | None = None
-    estado: str
+    estado: EstadoTurnoCaja
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -85,18 +87,17 @@ class MovimientoCajaAnularRequest(BaseModel):
         return limpio
 
 
-class MovimientoCajaResponse(BaseModel):
+class MovimientoCajaPublicResponse(BaseModel):
     id: int
     turno_caja_id: int
     terminal_id: str | None = None
     usuario_id: int
     usuario_username: str | None = None
-    tipo_movimiento: str
+    tipo_movimiento: TipoMovimientoCaja
     categoria_gasto: str | None = None
     descripcion: str
     medio_pago: str
     monto: Decimal
-    comision_pct_aplicada: Decimal
     estado: EstadoMovimientoCaja
     movimiento_cuenta_id: int | None = None
     anulada_por: int | None = None
@@ -107,12 +108,23 @@ class MovimientoCajaResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class MovimientosCajaListadoResponse(BaseModel):
-    items: list[MovimientoCajaResponse]
+class MovimientoCajaAdminResponse(MovimientoCajaPublicResponse):
+    comision_pct_aplicada: Decimal
+
+
+class _MovimientosCajaListadoBase(BaseModel):
     total: int
     limit: int
     offset: int
     has_more: bool
+
+
+class MovimientosCajaPublicListadoResponse(_MovimientosCajaListadoBase):
+    items: list[MovimientoCajaPublicResponse]
+
+
+class MovimientosCajaAdminListadoResponse(_MovimientosCajaListadoBase):
+    items: list[MovimientoCajaAdminResponse]
 
 
 class ArqueoCierreResponse(BaseModel):
@@ -125,7 +137,7 @@ class ArqueoCierreResponse(BaseModel):
     efectivo_esperado: Decimal
     efectivo_declarado_cierre: Decimal
     diferencia: Decimal
-    estado: str
+    estado: EstadoTurnoCaja
     fecha_cierre: datetime
 
 

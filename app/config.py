@@ -2,13 +2,19 @@ from functools import lru_cache
 from typing import Literal
 
 from psycopg.conninfo import make_conninfo
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 AppEnv = Literal["development", "staging", "production"]
 JwtAlgorithm = Literal["HS256", "HS384", "HS512"]
 
 _DEFAULT_DEV_JWT_SECRET = "dev_secret_key_cambiar_en_produccion_2026"  # noqa: S105
+_PLACEHOLDER_JWT_SECRETS = frozenset(
+    {
+        _DEFAULT_DEV_JWT_SECRET,
+        "cambiar_por_clave_hexadecimal_generada_con_secrets_token_hex_32",
+    }
+)
 
 
 class Settings(BaseSettings):
@@ -39,20 +45,31 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    @field_validator("cors_origins")
+    @classmethod
+    def normalizar_cors_origins(cls, v: list[str]) -> list[str]:
+        return [limpio for origin in v if (limpio := origin.strip().rstrip("/"))]
+
     @model_validator(mode="after")
     def validar_configuracion(self) -> "Settings":
         if self.db_pool_max_size < self.db_pool_min_size:
             raise ValueError("DB_POOL_MAX_SIZE debe ser mayor o igual que DB_POOL_MIN_SIZE.")
         if self.app_env in ("staging", "production"):
-            if not self.db_password.get_secret_value().strip():
+            db_pass = self.db_password.get_secret_value().strip()
+            if not db_pass or db_pass.lower() == "cambiar_esta_clave":
                 raise ValueError(
-                    "DB_PASSWORD no puede estar vacío en staging/production."
+                    "DB_PASSWORD no puede estar vacío ni usar el valor de ejemplo "
+                    "en staging/production."
                 )
-            secreto = self.jwt_secret_key.get_secret_value()
-            if secreto == _DEFAULT_DEV_JWT_SECRET or len(secreto) < 32:
+            secreto = self.jwt_secret_key.get_secret_value().strip()
+            if (
+                secreto in _PLACEHOLDER_JWT_SECRETS
+                or secreto.lower().startswith(("cambiar_", "change_me", "dev_secret"))
+                or len(secreto) < 32
+            ):
                 raise ValueError(
                     "JWT_SECRET_KEY debe tener al menos 32 caracteres aleatorios "
-                    "y no puede usar el valor por defecto en staging/production."
+                    "y no puede usar un valor de ejemplo o por defecto en staging/production."
                 )
             if "*" in self.cors_origins:
                 raise ValueError(

@@ -135,13 +135,15 @@ def listar_proveedores(
     if solo_activos:
         condiciones.append(sql.SQL("activo = TRUE"))
     if buscar is not None:
-        patron = f"%{_escapar_like(buscar.strip())}%"
-        condiciones.append(
-            sql.SQL(
-                r"(razon_social ILIKE %s ESCAPE '\' OR COALESCE(cuit, '') ILIKE %s ESCAPE '\')"
+        limpio = buscar.strip()
+        if limpio:
+            patron = f"%{_escapar_like(limpio)}%"
+            condiciones.append(
+                sql.SQL(
+                    r"(razon_social ILIKE %s ESCAPE '\' OR COALESCE(cuit, '') ILIKE %s ESCAPE '\')"
+                )
             )
-        )
-        params.extend([patron, patron])
+            params.extend([patron, patron])
     where_sql = (
         sql.SQL("WHERE {}").format(sql.SQL(" AND ").join(condiciones))
         if condiciones

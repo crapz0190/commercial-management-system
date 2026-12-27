@@ -1,4 +1,4 @@
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -6,6 +6,7 @@ import psycopg
 from psycopg import errors as pg_errors
 from psycopg import sql
 
+from app.core.dates import TZ_AR as _TZ_AR
 from app.core.exceptions import (
     AppError,
     BusinessRuleError,
@@ -20,8 +21,6 @@ from app.schemas.caja_bi import (
     CierreCajaRequest,
     MovimientoCajaCreate,
 )
-
-_TZ_AR = timezone(timedelta(hours=-3))
 
 _VISTAS_PERMITIDAS: dict[str, tuple[str, str]] = {
     "resumen-financiero": ("vw_resumen_financiero_diario", "fecha DESC"),
@@ -355,6 +354,7 @@ def registrar_movimiento_caja(
     *,
     usuario_id: int,
     es_admin: bool = False,
+    incluir_comisiones: bool = False,
     ip_origen: str | None = None,
 ) -> dict[str, Any]:
     if datos.tipo_movimiento == "retiro_dueno" and not es_admin:
@@ -394,7 +394,9 @@ def registrar_movimiento_caja(
             """
             SELECT medio_pago
             FROM config_medios_pago
-            WHERE medio_pago = %s AND activo = TRUE;
+            WHERE medio_pago = %s 
+                AND activo = TRUE 
+                AND medio_pago NOT IN ('cuenta_corriente', 'saldo_a_favor');
             """,
             (datos.medio_pago,),
         )
@@ -404,16 +406,20 @@ def registrar_movimiento_caja(
                 code="INVALID_PAYMENT_METHOD",
             )
 
-        cur.execute(
+        col_comision = sql.SQL(", comision_pct_aplicada") if incluir_comisiones else sql.SQL("")
+        insert_query = sql.SQL(
             """
             INSERT INTO movimientos_caja (
                 turno_caja_id, usuario_id, tipo_movimiento, categoria_gasto,
                 descripcion, medio_pago, monto, estado, comision_pct_aplicada
             ) VALUES (%s, %s, %s, %s, %s, %s, %s, 'activa', 0.00)
             RETURNING id, turno_caja_id, usuario_id, tipo_movimiento, categoria_gasto,
-                      descripcion, medio_pago, monto, comision_pct_aplicada, estado,
+                      descripcion, medio_pago, monto{col_comision}, estado,
                       movimiento_cuenta_id, anulada_por, anulada_en, motivo_anulacion, fecha_hora;
-            """,
+            """
+        ).format(col_comision=col_comision)
+        cur.execute(
+            insert_query,
             (
                 datos.turno_caja_id,
                 usuario_id,
@@ -454,6 +460,7 @@ def listar_movimientos_caja(
     *,
     solicitante_id: int,
     es_admin: bool,
+    incluir_comisiones: bool = False,
     turno_caja_id: int | None = None,
     tipo_movimiento: str | None = None,
     estado: str | None = None,
@@ -502,12 +509,13 @@ def listar_movimientos_caja(
         {where};
         """
     ).format(where=where_sql)
+    col_comision = sql.SQL(", mc.comision_pct_aplicada") if incluir_comisiones else sql.SQL("")
     data_query = sql.SQL(
         """
         SELECT mc.id, mc.turno_caja_id, tc.terminal_id,
                mc.usuario_id, u.username AS usuario_username,
                mc.tipo_movimiento, mc.categoria_gasto, mc.descripcion,
-               mc.medio_pago, mc.monto, mc.comision_pct_aplicada, mc.estado,
+               mc.medio_pago, mc.monto{col_comision}, mc.estado,
                mc.movimiento_cuenta_id, mc.anulada_por, mc.anulada_en,
                mc.motivo_anulacion, mc.fecha_hora
         FROM movimientos_caja mc
@@ -517,7 +525,7 @@ def listar_movimientos_caja(
         ORDER BY mc.fecha_hora DESC, mc.id DESC
         LIMIT %s OFFSET %s;
         """
-    ).format(where=where_sql)
+    ).format(col_comision=col_comision, where=where_sql)
 
     with get_db_cursor() as cur:
         cur.execute(count_query, params)

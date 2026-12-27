@@ -1,8 +1,15 @@
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Query, Request, status
+from fastapi import APIRouter, Path, Query, Request, status
 
 from app.core.dependencies import AdminUser, CurrentUser
+from app.core.openapi import (
+    ADMIN_RESPONSES,
+    AUTH_RESPONSES,
+    BAD_REQUEST_RESPONSE,
+    CONFLICT_RESPONSE,
+    NOT_FOUND_RESPONSE,
+)
 from app.schemas.catalogo_extra import (
     CategoriaCreate,
     CategoriaResponse,
@@ -19,7 +26,10 @@ from app.schemas.catalogo_extra import (
 )
 from app.services import catalogo_extra_service
 
-router = APIRouter(tags=["Catálogo, Promociones y Medios de Pago"])
+router = APIRouter(
+    tags=["Catálogo, Promociones y Medios de Pago"],
+    responses=AUTH_RESPONSES,
+)
 
 
 def _puede_ver_comisiones(user: dict[str, Any]) -> bool:
@@ -35,6 +45,7 @@ def listar_categorias(_: CurrentUser):
     "/categorias",
     response_model=CategoriaResponse,
     status_code=status.HTTP_201_CREATED,
+    responses={**ADMIN_RESPONSES, **CONFLICT_RESPONSE},
 )
 def crear_categoria(datos: CategoriaCreate, request: Request, admin: AdminUser):
     return catalogo_extra_service.crear_categoria(
@@ -44,9 +55,13 @@ def crear_categoria(datos: CategoriaCreate, request: Request, admin: AdminUser):
     )
 
 
-@router.patch("/categorias/{categoria_id}", response_model=CategoriaResponse)
+@router.patch(
+    "/categorias/{categoria_id}",
+    response_model=CategoriaResponse,
+    responses={**ADMIN_RESPONSES, **NOT_FOUND_RESPONSE, **CONFLICT_RESPONSE},
+)
 def actualizar_categoria(
-    categoria_id: int,
+    categoria_id: Annotated[int, Path(gt=0)],
     datos: CategoriaUpdate,
     request: Request,
     admin: AdminUser,
@@ -59,11 +74,15 @@ def actualizar_categoria(
     )
 
 
-@router.get("/proveedores", response_model=list[ProveedorResponse])
+@router.get(
+    "/proveedores",
+    response_model=list[ProveedorResponse],
+    responses=ADMIN_RESPONSES,
+)
 def listar_proveedores(
     _: AdminUser,
-    buscar: str | None = Query(default=None, min_length=1),
-    solo_activos: bool = Query(default=True),
+    buscar: Annotated[str | None, Query(min_length=1)] = None,
+    solo_activos: Annotated[bool, Query()] = True,
 ):
     return catalogo_extra_service.listar_proveedores(buscar=buscar, solo_activos=solo_activos)
 
@@ -72,6 +91,7 @@ def listar_proveedores(
     "/proveedores",
     response_model=ProveedorResponse,
     status_code=status.HTTP_201_CREATED,
+    responses={**ADMIN_RESPONSES, **CONFLICT_RESPONSE},
 )
 def crear_proveedor(datos: ProveedorCreate, request: Request, admin: AdminUser):
     return catalogo_extra_service.crear_proveedor(
@@ -81,9 +101,13 @@ def crear_proveedor(datos: ProveedorCreate, request: Request, admin: AdminUser):
     )
 
 
-@router.patch("/proveedores/{proveedor_id}", response_model=ProveedorResponse)
+@router.patch(
+    "/proveedores/{proveedor_id}",
+    response_model=ProveedorResponse,
+    responses={**ADMIN_RESPONSES, **NOT_FOUND_RESPONSE, **CONFLICT_RESPONSE},
+)
 def actualizar_proveedor(
-    proveedor_id: int,
+    proveedor_id: Annotated[int, Path(gt=0)],
     datos: ProveedorUpdate,
     request: Request,
     admin: AdminUser,
@@ -102,7 +126,7 @@ def actualizar_proveedor(
 )
 def listar_medios_pago(
     user: CurrentUser,
-    solo_activos: bool = Query(default=True),
+    solo_activos: Annotated[bool, Query()] = True,
 ):
     return catalogo_extra_service.listar_medios_pago(
         solo_activos=solo_activos if user["rol"] == "admin" else True,
@@ -110,9 +134,13 @@ def listar_medios_pago(
     )
 
 
-@router.patch("/medios-pago/{medio_pago}", response_model=MedioPagoAdminResponse)
+@router.patch(
+    "/medios-pago/{medio_pago}",
+    response_model=MedioPagoAdminResponse,
+    responses={**ADMIN_RESPONSES, **NOT_FOUND_RESPONSE},
+)
 def actualizar_medio_pago(
-    medio_pago: str,
+    medio_pago: Annotated[str, Path(pattern=r"^[A-Za-z0-9_]{2,20}$")],
     datos: MedioPagoUpdate,
     request: Request,
     admin: AdminUser,
@@ -128,8 +156,8 @@ def actualizar_medio_pago(
 @router.get("/promociones", response_model=list[PromocionResponse])
 def listar_promociones(
     user: CurrentUser,
-    solo_activas: bool = Query(default=True),
-    vigentes_ahora: bool = Query(default=False),
+    solo_activas: Annotated[bool, Query()] = True,
+    vigentes_ahora: Annotated[bool, Query()] = False,
 ):
     es_admin = user["rol"] == "admin"
     return catalogo_extra_service.listar_promociones(
@@ -142,6 +170,7 @@ def listar_promociones(
     "/promociones",
     response_model=PromocionResponse,
     status_code=status.HTTP_201_CREATED,
+    responses={**ADMIN_RESPONSES, **NOT_FOUND_RESPONSE},
 )
 def crear_promocion(datos: PromocionCreate, request: Request, admin: AdminUser):
     return catalogo_extra_service.crear_promocion(
@@ -151,9 +180,13 @@ def crear_promocion(datos: PromocionCreate, request: Request, admin: AdminUser):
     )
 
 
-@router.patch("/promociones/{promocion_id}", response_model=PromocionResponse)
+@router.patch(
+    "/promociones/{promocion_id}",
+    response_model=PromocionResponse,
+    responses={**ADMIN_RESPONSES, **BAD_REQUEST_RESPONSE, **NOT_FOUND_RESPONSE},
+)
 def actualizar_promocion(
-    promocion_id: int,
+    promocion_id: Annotated[int, Path(gt=0)],
     datos: PromocionUpdate,
     request: Request,
     admin: AdminUser,

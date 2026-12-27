@@ -312,6 +312,7 @@ def resolver_solicitud_seguridad(
                 "expira_en": expira,
             }
 
+        motivo_final = (motivo_rechazo or "").strip() or "Rechazada por administrador"
         cur.execute(
             """
             UPDATE solicitudes_seguridad
@@ -321,7 +322,7 @@ def resolver_solicitud_seguridad(
                 resuelto_en = NOW()
             WHERE id = %s;
             """,
-            (admin_id, motivo_rechazo or "Rechazada por administrador", solicitud_id),
+            (admin_id, motivo_final, solicitud_id),
         )
         registrar_auditoria(
             cur,
@@ -329,7 +330,7 @@ def resolver_solicitud_seguridad(
             accion="RECHAZAR_RECUPERACION_CLAVE",
             tabla_afectada="solicitudes_seguridad",
             registro_id=solicitud_id,
-            detalle={"usuario_afectado_id": sol["usuario_id"], "motivo": motivo_rechazo},
+            detalle={"usuario_afectado_id": sol["usuario_id"], "motivo": motivo_final},
             ip_origen=ip_origen,
         )
         return {"mensaje": "Solicitud rechazada y registrada en auditoría."}
@@ -360,7 +361,11 @@ def restablecer_clave_con_token(
 
         if sol["expira_en"] < datetime.now(UTC):
             cur.execute(
-                "UPDATE solicitudes_seguridad SET estado = 'expirada' WHERE id = %s;",
+                """
+                UPDATE solicitudes_seguridad 
+                SET estado = 'expirada', token_hash = NULL 
+                WHERE id = %s;
+                """,
                 (sol["id"],),
             )
             expirado = True
@@ -376,7 +381,11 @@ def restablecer_clave_con_token(
                 (nueva_hash, sol["usuario_id"]),
             )
             cur.execute(
-                "UPDATE solicitudes_seguridad SET estado = 'completada' WHERE id = %s;",
+                """
+                UPDATE solicitudes_seguridad 
+                SET estado = 'completada', token_hash = NULL 
+                WHERE id = %s;
+                """,
                 (sol["id"],),
             )
             registrar_auditoria(

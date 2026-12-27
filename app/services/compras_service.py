@@ -46,7 +46,7 @@ def registrar_compra(
     usuario_id: int,
     ip_origen: str | None = None,
 ) -> dict[str, Any]:
-    """Registra una compra fiscal, suma stock y recalcula precios con margen sobre venta."""
+    """Registra una compra (importes netos sin IVA en v1.9.0), suma stock y recalcula precios."""
     settings = get_settings()
 
     try:
@@ -511,6 +511,7 @@ def obtener_compra_detalle(compra_id: int) -> dict[str, Any]:
                 c.estado,
                 c.anulada_por,
                 ua.username AS anulada_por_username,
+                c.anulada_en,
                 c.motivo_anulacion,
                 c.creado_en
             FROM compras c

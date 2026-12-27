@@ -40,13 +40,15 @@ def create_access_token(
     modo_vista: str,
     token_version: int = 1,
 ) -> str:
-    expiracion = datetime.now(UTC) + timedelta(minutes=settings.jwt_expire_minutes)
+    ahora = datetime.now(UTC)
+    expiracion = ahora + timedelta(minutes=settings.jwt_expire_minutes)
     payload = {
         "sub": str(user_id),
         "username": username,
         "rol": rol,
         "modo_vista": modo_vista,
         "tv": token_version,
+        "iat": ahora,
         "exp": expiracion,
     }
     return jwt.encode(
@@ -61,6 +63,7 @@ def decode_access_token(token: str) -> dict[str, Any]:
         token,
         settings.jwt_secret_key.get_secret_value(),
         algorithms=[settings.jwt_algorithm],
+        options={"require": ["exp", "sub", "tv"]},
     )
 
 

@@ -48,6 +48,8 @@ def get_current_user(
         )
 
     modo_vista = payload.get("modo_vista", user["rol"])
+    if not isinstance(modo_vista, str) or modo_vista not in ("admin", "cajero"):
+        raise UnauthorizedError("Token inválido o expirado.", code="AUTH_TOKEN_INVALID")
     if user["rol"] != "admin":
         modo_vista = user["rol"]
     user["modo_vista"] = modo_vista

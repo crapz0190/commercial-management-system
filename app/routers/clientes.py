@@ -1,11 +1,19 @@
-from typing import Annotated
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Query, Request, status
+from fastapi import APIRouter, Path, Query, Request, status
 
 from app.core.dependencies import AdminUser, CurrentUser
+from app.core.openapi import (
+    ADMIN_RESPONSES,
+    AUTH_RESPONSES,
+    BAD_REQUEST_RESPONSE,
+    CONFLICT_RESPONSE,
+    NOT_FOUND_RESPONSE,
+)
 from app.schemas.clientes import (
+    AbonoClienteAdminResponse,
     AbonoClienteCreate,
-    AbonoClienteResponse,
+    AbonoClientePublicResponse,
     ClienteCreate,
     ClienteListadoResponse,
     ClienteResponse,
@@ -15,18 +23,26 @@ from app.schemas.clientes import (
 )
 from app.services import clientes_service
 
-router = APIRouter(prefix="/clientes", tags=["Clientes y Cuenta Corriente"])
+router = APIRouter(
+    prefix="/clientes",
+    tags=["Clientes y Cuenta Corriente"],
+    responses=AUTH_RESPONSES,
+)
+
+
+def _puede_ver_comisiones(user: dict[str, Any]) -> bool:
+    return bool(user["rol"] == "admin" and user["modo_vista"] == "admin")
 
 
 @router.get("", response_model=ClienteListadoResponse)
 def listar_clientes(
     user: CurrentUser,
-    buscar: str | None = Query(default=None, min_length=1),
+    buscar: Annotated[str | None, Query(min_length=1)] = None,
     nivel_confianza: Annotated[NivelConfianza | None, Query()] = None,
-    con_deuda: bool | None = Query(default=None),
-    solo_activos: bool = Query(default=True),
-    limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    con_deuda: Annotated[bool | None, Query()] = None,
+    solo_activos: Annotated[bool, Query()] = True,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ):
     return clientes_service.listar_clientes(
         buscar=buscar,
@@ -38,12 +54,24 @@ def listar_clientes(
     )
 
 
-@router.get("/{cliente_id}", response_model=ClienteResponse)
-def obtener_cliente(cliente_id: int, _: CurrentUser):
+@router.get(
+    "/{cliente_id}",
+    response_model=ClienteResponse,
+    responses=NOT_FOUND_RESPONSE,
+)
+def obtener_cliente(
+    cliente_id: Annotated[int, Path(gt=0)],
+    _: CurrentUser,
+):
     return clientes_service.obtener_cliente(cliente_id)
 
 
-@router.post("", response_model=ClienteResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=ClienteResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={**ADMIN_RESPONSES, **CONFLICT_RESPONSE},
+)
 def crear_cliente(datos: ClienteCreate, request: Request, admin: AdminUser):
     return clientes_service.crear_cliente(
         datos,
@@ -52,9 +80,13 @@ def crear_cliente(datos: ClienteCreate, request: Request, admin: AdminUser):
     )
 
 
-@router.patch("/{cliente_id}", response_model=ClienteResponse)
+@router.patch(
+    "/{cliente_id}",
+    response_model=ClienteResponse,
+    responses={**ADMIN_RESPONSES, **NOT_FOUND_RESPONSE, **CONFLICT_RESPONSE},
+)
 def actualizar_cliente(
-    cliente_id: int,
+    cliente_id: Annotated[int, Path(gt=0)],
     datos: ClienteUpdate,
     request: Request,
     admin: AdminUser,
@@ -67,23 +99,28 @@ def actualizar_cliente(
     )
 
 
-@router.get("/{cliente_id}/movimientos", response_model=MovimientosCuentaListadoResponse)
+@router.get(
+    "/{cliente_id}/movimientos",
+    response_model=MovimientosCuentaListadoResponse,
+    responses=NOT_FOUND_RESPONSE,
+)
 def listar_movimientos_cliente(
-    cliente_id: int,
+    cliente_id: Annotated[int, Path(gt=0)],
     _: CurrentUser,
-    limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ):
     return clientes_service.listar_movimientos_cliente(cliente_id, limit=limit, offset=offset)
 
 
 @router.post(
     "/{cliente_id}/abonos",
-    response_model=AbonoClienteResponse,
+    response_model=AbonoClienteAdminResponse | AbonoClientePublicResponse,
     status_code=status.HTTP_201_CREATED,
+    responses={**BAD_REQUEST_RESPONSE, **NOT_FOUND_RESPONSE},
 )
 def registrar_abono_cliente(
-    cliente_id: int,
+    cliente_id: Annotated[int, Path(gt=0)],
     datos: AbonoClienteCreate,
     request: Request,
     user: CurrentUser,
@@ -93,5 +130,6 @@ def registrar_abono_cliente(
         datos,
         usuario_id=user["id"],
         es_admin=user["rol"] == "admin",
+        incluir_comisiones=_puede_ver_comisiones(user),
         ip_origen=request.client.host if request.client else None,
     )

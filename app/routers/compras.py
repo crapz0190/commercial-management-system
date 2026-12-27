@@ -4,6 +4,12 @@ from typing import Annotated
 from fastapi import APIRouter, Path, Query, Request, status
 
 from app.core.dependencies import AdminUser
+from app.core.openapi import (
+    ADMIN_RESPONSES,
+    BAD_REQUEST_RESPONSE,
+    CONFLICT_RESPONSE,
+    NOT_FOUND_RESPONSE,
+)
 from app.schemas.compras import (
     CompraAnularRequest,
     CompraAnularResponse,
@@ -19,10 +25,14 @@ from app.schemas.compras import (
 )
 from app.services import compras_service
 
-router = APIRouter(prefix="/compras", tags=["Compras y Desposte"])
+router = APIRouter(
+    prefix="/compras",
+    tags=["Compras y Desposte"],
+    responses=ADMIN_RESPONSES,
+)
 
 
-@router.get("", response_model=ComprasPageResponse)
+@router.get("", response_model=ComprasPageResponse, responses=BAD_REQUEST_RESPONSE)
 def listar_compras(
     _: AdminUser,
     proveedor_id: Annotated[int | None, Query(gt=0)] = None,
@@ -47,7 +57,12 @@ def listar_compras(
     )
 
 
-@router.post("", response_model=CompraResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=CompraResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={**BAD_REQUEST_RESPONSE, **NOT_FOUND_RESPONSE, **CONFLICT_RESPONSE},
+)
 def crear_compra(datos: CompraCreate, request: Request, admin: AdminUser):
     """Registra una factura de proveedor (solo Admin), suma stock y actualiza precios."""
     return compras_service.registrar_compra(
@@ -57,7 +72,7 @@ def crear_compra(datos: CompraCreate, request: Request, admin: AdminUser):
     )
 
 
-@router.get("/desposte", response_model=LotesDespostePageResponse)
+@router.get("/desposte", response_model=LotesDespostePageResponse, responses=BAD_REQUEST_RESPONSE)
 def listar_lotes_desposte(
     _: AdminUser,
     compra_id: Annotated[int | None, Query(gt=0)] = None,
@@ -76,7 +91,12 @@ def listar_lotes_desposte(
     )
 
 
-@router.post("/desposte", response_model=LoteDesposteResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/desposte",
+    response_model=LoteDesposteResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={**BAD_REQUEST_RESPONSE, **NOT_FOUND_RESPONSE},
+)
 def crear_lote_desposte(datos: LoteDesposteCreate, request: Request, admin: AdminUser):
     """Registra un desposte de media res (solo Admin) con margen sobre venta (HU-06)."""
     return compras_service.registrar_lote_desposte(
@@ -86,7 +106,11 @@ def crear_lote_desposte(datos: LoteDesposteCreate, request: Request, admin: Admi
     )
 
 
-@router.get("/desposte/{lote_id}", response_model=LoteDesposteDetalleResponse)
+@router.get(
+    "/desposte/{lote_id}",
+    response_model=LoteDesposteDetalleResponse,
+    responses=NOT_FOUND_RESPONSE,
+)
 def obtener_lote_desposte(
     lote_id: Annotated[int, Path(gt=0)],
     _: AdminUser,
@@ -95,7 +119,11 @@ def obtener_lote_desposte(
     return compras_service.obtener_lote_desposte_detalle(lote_id)
 
 
-@router.get("/{compra_id}", response_model=CompraDetalleResponse)
+@router.get(
+    "/{compra_id}",
+    response_model=CompraDetalleResponse,
+    responses=NOT_FOUND_RESPONSE,
+)
 def obtener_compra(
     compra_id: Annotated[int, Path(gt=0)],
     _: AdminUser,
@@ -104,7 +132,11 @@ def obtener_compra(
     return compras_service.obtener_compra_detalle(compra_id)
 
 
-@router.post("/{compra_id}/anular", response_model=CompraAnularResponse)
+@router.post(
+    "/{compra_id}/anular",
+    response_model=CompraAnularResponse,
+    responses={**BAD_REQUEST_RESPONSE, **NOT_FOUND_RESPONSE, **CONFLICT_RESPONSE},
+)
 def anular_compra(
     compra_id: Annotated[int, Path(gt=0)],
     datos: CompraAnularRequest,
