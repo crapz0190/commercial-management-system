@@ -439,3 +439,80 @@ def test_auth_me_sin_token_devuelve_401_y_con_sesion_rehidrata_contrato() -> Non
         "rol_real": "admin",
         "modo_vista": "cajero",
     }
+    
+
+def test_obtener_producto_por_id_contrato_y_visibilidad(monkeypatch) -> None:
+    from datetime import UTC, datetime
+    from decimal import Decimal
+    from typing import Any
+
+    from app.core.dependencies import get_current_user
+    from app.services import productos_service
+
+    assert "get" in app.openapi()["paths"]["/productos/{producto_id}"]
+
+    resp_401 = client.get("/productos/1")
+    assert resp_401.status_code == 401
+    assert resp_401.json()["code"] == "AUTH_TOKEN_MISSING"
+
+    llamadas: list[tuple[int, bool, bool]] = []
+
+    def fake_obtener(
+        producto_id: int,
+        *,
+        solo_activo: bool = False,
+        incluir_costos: bool = False,
+    ) -> dict[str, Any]:
+        llamadas.append((producto_id, solo_activo, incluir_costos))
+        producto: dict[str, Any] = {
+            "id": producto_id,
+            "codigo_barras": "7790001000011",
+            "plu_balanza": None,
+            "nombre": "Cerveza Test",
+            "categoria_id": 1,
+            "proveedor_id": 1,
+            "tipo_unidad": "unidad",
+            "alicuota_iva": Decimal("21.00"),
+            "precio_minorista": Decimal("2250.00"),
+            "precio_mayorista": None,
+            "stock_actual": Decimal("10.000"),
+            "stock_minimo": Decimal("2.000"),
+            "aplica_descuento_medio_pago": True,
+            "activo": True,
+            "actualizado_en": datetime.now(UTC),
+        }
+        if incluir_costos:
+            producto["costo_unitario_actual"] = Decimal("1450.00")
+            producto["margen_objetivo_pct"] = Decimal("35.00")
+        return producto
+
+    monkeypatch.setattr(productos_service, "obtener_producto", fake_obtener)
+
+    casos = [
+        ("cajero", "cajero", True, False),
+        ("admin", "cajero", False, False),
+        ("admin", "admin", False, True),
+    ]
+    for rol, modo_vista, solo_activo_esp, incluir_costos_esp in casos:
+        app.dependency_overrides[get_current_user] = lambda r=rol, m=modo_vista: {
+            "id": 1 if r == "admin" else 2,
+            "rol": r,
+            "modo_vista": m,
+        }
+        try:
+            assert client.get("/productos/0").status_code == 422
+            resp = client.get("/productos/1")
+        finally:
+            app.dependency_overrides.clear()
+
+        assert resp.status_code == 200
+        body = resp.json()
+        if incluir_costos_esp:
+            assert Decimal(str(body["costo_unitario_actual"])) == Decimal("1450.00")
+            assert Decimal(str(body["margen_objetivo_pct"])) == Decimal("35.00")
+        else:
+            assert "costo_unitario_actual" not in body
+            assert "margen_objetivo_pct" not in body
+
+        assert llamadas[-1] == (1, solo_activo_esp, incluir_costos_esp)
+
