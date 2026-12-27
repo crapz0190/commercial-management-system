@@ -516,3 +516,77 @@ def test_obtener_producto_por_id_contrato_y_visibilidad(monkeypatch) -> None:
 
         assert llamadas[-1] == (1, solo_activo_esp, incluir_costos_esp)
 
+
+def test_errores_rfc9457_404_405_503_y_500_con_trace_id(monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+    from psycopg import OperationalError
+
+    from app.core import exception_handlers
+    from app.core.dependencies import get_current_user
+    from app.services import productos_service
+
+    # 404 en ruta inexistente
+    resp_404 = client.get("/ruta-inexistente-rfc9457", headers={"X-Request-ID": "req-404"})
+    assert resp_404.status_code == 404
+    assert resp_404.headers["content-type"].startswith("application/problem+json")
+    assert resp_404.headers["x-request-id"] == "req-404"
+    body_404 = resp_404.json()
+    assert body_404["code"] == "HTTP_404"
+    assert body_404["trace_id"] == "req-404"
+
+    # 405 en método no permitido
+    resp_405 = client.delete("/health/live", headers={"X-Request-ID": "req-405"})
+    assert resp_405.status_code == 405
+    assert resp_405.headers["content-type"].startswith("application/problem+json")
+    assert resp_405.headers["x-request-id"] == "req-405"
+    body_405 = resp_405.json()
+    assert body_405["code"] == "HTTP_405"
+    assert body_405["trace_id"] == "req-405"
+
+    # 503 por OperationalError y 500 no controlado (sin ejecutar lifespan)
+    def fake_db_down(*args: object, **kwargs: object) -> dict[str, object]:
+        raise OperationalError("host=db-interna password=secreto")
+
+    def fake_boom(*args: object, **kwargs: object) -> dict[str, object]:
+        raise RuntimeError("detalle-interno-secreto")
+
+    logged_trace_ids: list[str] = []
+
+    def spy_exception(*args: object, **kwargs: object) -> None:
+        logged_trace_ids.append(exception_handlers.request_id_ctx.get())
+
+    monkeypatch.setattr(exception_handlers.logger, "exception", spy_exception)
+    safe_client = TestClient(app, raise_server_exceptions=False)
+    app.dependency_overrides[get_current_user] = lambda: {
+        "id": 1,
+        "rol": "admin",
+        "modo_vista": "admin",
+    }
+    try:
+        monkeypatch.setattr(productos_service, "obtener_producto", fake_db_down)
+        resp_503 = safe_client.get("/productos/1", headers={"X-Request-ID": "req-503"})
+
+        monkeypatch.setattr(productos_service, "obtener_producto", fake_boom)
+        resp_500 = safe_client.get("/productos/1", headers={"X-Request-ID": "req-500"})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert resp_503.status_code == 503
+    assert resp_503.headers["content-type"].startswith("application/problem+json")
+    assert resp_503.headers["x-request-id"] == "req-503"
+    body_503 = resp_503.json()
+    assert body_503["code"] == "DATABASE_UNAVAILABLE"
+    assert body_503["trace_id"] == "req-503"
+    assert "db-interna" not in body_503["detail"]
+
+    assert resp_500.status_code == 500
+    assert resp_500.headers["content-type"].startswith("application/problem+json")
+    assert resp_500.headers["x-request-id"] == "req-500"
+    body_500 = resp_500.json()
+    assert body_500["code"] == "INTERNAL_ERROR"
+    assert body_500["trace_id"] == "req-500"
+    assert "detalle-interno-secreto" not in body_500["detail"]
+    assert logged_trace_ids == ["req-503", "req-500"]
+    assert exception_handlers.request_id_ctx.get() == "-"
+
+

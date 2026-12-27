@@ -219,7 +219,13 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
-        logger.exception("Excepción no controlada: %s", type(exc).__name__)
+        trace_id = _resolver_trace_id(request)
+        request.state.trace_id = trace_id
+        token = request_id_ctx.set(trace_id)
+        try:
+            logger.exception("Excepción no controlada: %s", type(exc).__name__)
+        finally:
+            request_id_ctx.reset(token)
         return _problem_response(
             request,
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -227,3 +233,4 @@ def register_exception_handlers(app: FastAPI) -> None:
             title="Error interno del servidor",
             detail="Ocurrió un error inesperado. Informa el trace_id al soporte.",
         )
+
