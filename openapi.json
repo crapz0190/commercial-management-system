@@ -3,13 +3,13 @@
   "info": {
     "title": "API Sistema de Gestión Comercial Polirubro",
     "description": "Backend multi-terminal para almacén, carnicería, promociones y analítica BI.",
-    "version": "1.8.0"
+    "version": "1.9.0"
   },
   "paths": {
     "/auth/login": {
       "post": {
         "tags": [
-          "Seguridad y Operadores (v1.5)"
+          "Seguridad y Operadores"
         ],
         "summary": "Login",
         "description": "Autenticación dual por username o email con soporte de cambio de vista.",
@@ -35,12 +35,22 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "Credenciales inválidas o cuenta desactivada.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -48,10 +58,57 @@
         }
       }
     },
+    "/auth/me": {
+      "get": {
+        "tags": [
+          "Seguridad y Operadores"
+        ],
+        "summary": "Obtener Sesion Actual",
+        "description": "Devuelve la sesión activa del operador autenticado (rol_real y modo_vista).",
+        "operationId": "obtener_sesion_actual_auth_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsuarioSesionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/auth/usuarios": {
       "get": {
         "tags": [
-          "Seguridad y Operadores (v1.5)"
+          "Seguridad y Operadores"
         ],
         "summary": "Listar Operadores",
         "description": "Lista todos los operadores registrados (activos e inactivos).",
@@ -70,6 +127,26 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -80,7 +157,7 @@
       },
       "post": {
         "tags": [
-          "Seguridad y Operadores (v1.5)"
+          "Seguridad y Operadores"
         ],
         "summary": "Crear Operador",
         "description": "Alta controlada de cajeros o nuevos administradores por un Admin.",
@@ -106,12 +183,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de unicidad, estado o clave de idempotencia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -127,7 +234,7 @@
     "/auth/usuarios/{usuario_id}/estado": {
       "patch": {
         "tags": [
-          "Seguridad y Operadores (v1.5)"
+          "Seguridad y Operadores"
         ],
         "summary": "Cambiar Estado Operador",
         "description": "Baja lógica (Soft Delete) o reactivación de un operador.",
@@ -144,6 +251,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "exclusiveMinimum": 0,
               "title": "Usuario Id"
             }
           }
@@ -169,12 +277,52 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -185,7 +333,7 @@
     "/auth/solicitar-recuperacion": {
       "post": {
         "tags": [
-          "Seguridad y Operadores (v1.5)"
+          "Seguridad y Operadores"
         ],
         "summary": "Solicitar Recuperacion Clave",
         "description": "Paso 1: El operador solicita restablecer su clave; queda pendiente de aprobación Admin.",
@@ -212,11 +360,11 @@
             }
           },
           "422": {
-            "description": "Validation Error",
+            "description": "Error de validación del request.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -227,7 +375,7 @@
     "/auth/solicitudes-pendientes": {
       "get": {
         "tags": [
-          "Seguridad y Operadores (v1.5)"
+          "Seguridad y Operadores"
         ],
         "summary": "Listar Solicitudes Pendientes",
         "description": "Paso 2: El Admin consulta las solicitudes de clave pendientes.",
@@ -246,6 +394,26 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -258,7 +426,7 @@
     "/auth/solicitudes/{solicitud_id}/resolver": {
       "post": {
         "tags": [
-          "Seguridad y Operadores (v1.5)"
+          "Seguridad y Operadores"
         ],
         "summary": "Resolver Solicitud Seguridad",
         "description": "Paso 3: El Admin aprueba (emite token temporal de 30 min) o rechaza la solicitud.",
@@ -275,6 +443,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "exclusiveMinimum": 0,
               "title": "Solicitud Id"
             }
           }
@@ -300,12 +469,52 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -316,7 +525,7 @@
     "/auth/restablecer-clave": {
       "post": {
         "tags": [
-          "Seguridad y Operadores (v1.5)"
+          "Seguridad y Operadores"
         ],
         "summary": "Restablecer Clave Con Token",
         "description": "Paso 4: El operador establece su nueva contraseña Argon2id usando el token aprobado.",
@@ -342,12 +551,22 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -412,12 +631,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -501,12 +750,32 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -546,12 +815,52 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de unicidad, estado o clave de idempotencia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -560,12 +869,97 @@
       }
     },
     "/productos/{producto_id}": {
+      "get": {
+        "tags": [
+          "Catálogo y Balanza"
+        ],
+        "summary": "Obtener Producto",
+        "description": "Obtiene el detalle de un producto ocultando costos en vista cajero.",
+        "operationId": "obtener_producto_productos__producto_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "producto_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "title": "Producto Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProductoAdminResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProductoPublicResponse"
+                    }
+                  ],
+                  "title": "Response Obtener Producto Productos  Producto Id  Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch": {
         "tags": [
           "Catálogo y Balanza"
         ],
         "summary": "Actualizar Producto",
-        "description": "Actualiza precio, costo o estado de un artículo y audita el cambio (solo Admin).",
+        "description": "Actualiza campos permitidos de un artículo y audita el cambio (solo Admin).",
         "operationId": "actualizar_producto_productos__producto_id__patch",
         "security": [
           {
@@ -579,6 +973,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "exclusiveMinimum": 0,
               "title": "Producto Id"
             }
           }
@@ -604,12 +999,62 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de unicidad, estado o clave de idempotencia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -827,12 +1272,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -890,12 +1365,62 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de unicidad, estado o clave de idempotencia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -909,7 +1434,7 @@
           "Ventas y Caja"
         ],
         "summary": "Obtener Venta",
-        "description": "Obtiene cabecera, ítems y pagos de una venta (oculta costo_historico en vista cajero).",
+        "description": "Obtiene cabecera, ítems y pagos de una venta (oculta costos y comisiones en vista cajero).",
         "operationId": "obtener_venta_ventas__venta_id__get",
         "security": [
           {
@@ -947,12 +1472,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1006,12 +1561,52 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de unicidad, estado o clave de idempotencia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1175,12 +1770,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1220,12 +1845,62 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de unicidad, estado o clave de idempotencia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1333,12 +2008,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1378,12 +2083,52 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1427,12 +2172,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1476,12 +2251,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1535,12 +2340,62 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de unicidad, estado o clave de idempotencia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1577,12 +2432,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de unicidad, estado o clave de idempotencia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1642,12 +2527,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1762,12 +2677,32 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1795,6 +2730,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "exclusiveMinimum": 0,
               "title": "Turno Id"
             }
           }
@@ -1820,12 +2756,52 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de unicidad, estado o clave de idempotencia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1839,7 +2815,7 @@
           "Caja y Reportes BI"
         ],
         "summary": "Listar Movimientos Caja",
-        "description": "Lista movimientos de caja (gastos, retiros y cobros de fiado).",
+        "description": "Lista movimientos de caja (oculta comisiones fuera de vista admin).",
         "operationId": "listar_movimientos_caja_caja_movimientos_get",
         "security": [
           {
@@ -1969,17 +2945,55 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MovimientosCajaListadoResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/MovimientosCajaAdminListadoResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MovimientosCajaPublicListadoResponse"
+                    }
+                  ],
+                  "title": "Response Listar Movimientos Caja Caja Movimientos Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
           },
           "422": {
-            "description": "Validation Error",
+            "description": "Error de validación del request.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2014,17 +3028,65 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MovimientoCajaResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/MovimientoCajaAdminResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MovimientoCajaPublicResponse"
+                    }
+                  ],
+                  "title": "Response Registrar Movimiento Caja Caja Movimientos Post"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
           },
           "422": {
-            "description": "Validation Error",
+            "description": "Error de validación del request.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2052,6 +3114,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "exclusiveMinimum": 0,
               "title": "Movimiento Id"
             }
           }
@@ -2072,17 +3135,57 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MovimientoCajaResponse"
+                  "$ref": "#/components/schemas/MovimientoCajaAdminResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de unicidad, estado o clave de idempotencia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
           },
           "422": {
-            "description": "Validation Error",
+            "description": "Error de validación del request.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2144,12 +3247,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2175,6 +3308,26 @@
                   },
                   "type": "array",
                   "title": "Response Listar Categorias Categorias Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2213,12 +3366,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de unicidad, estado o clave de idempotencia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2250,6 +3433,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "exclusiveMinimum": 0,
               "title": "Categoria Id"
             }
           }
@@ -2275,12 +3459,52 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de unicidad, estado o clave de idempotencia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2344,12 +3568,32 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2388,12 +3632,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de unicidad, estado o clave de idempotencia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2420,6 +3694,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "exclusiveMinimum": 0,
               "title": "Proveedor Id"
             }
           }
@@ -2445,12 +3720,52 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de unicidad, estado o clave de idempotencia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2504,12 +3819,32 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2523,6 +3858,7 @@
           "Catálogo, Promociones y Medios de Pago"
         ],
         "summary": "Actualizar Medio Pago",
+        "description": "Actualiza configuración comercial y bancaria de un medio de pago por slug (solo Admin).",
         "operationId": "actualizar_medio_pago_medios_pago__medio_pago__patch",
         "security": [
           {
@@ -2536,8 +3872,14 @@
             "required": true,
             "schema": {
               "type": "string",
+              "pattern": "^[A-Za-z0-9_]{2,20}$",
+              "description": "Clave natural (slug) del medio de pago en config_medios_pago (no es un ID numérico). Consultar los valores vigentes en GET /medios-pago; el servicio normaliza a minúsculas antes de buscar.",
+              "examples": [
+                "efectivo"
+              ],
               "title": "Medio Pago"
-            }
+            },
+            "description": "Clave natural (slug) del medio de pago en config_medios_pago (no es un ID numérico). Consultar los valores vigentes en GET /medios-pago; el servicio normaliza a minúsculas antes de buscar."
           }
         ],
         "requestBody": {
@@ -2561,12 +3903,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2623,12 +3995,32 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2667,12 +4059,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2699,6 +4121,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "exclusiveMinimum": 0,
               "title": "Promocion Id"
             }
           }
@@ -2724,12 +4147,52 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2849,12 +4312,32 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2893,12 +4376,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de unicidad, estado o clave de idempotencia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2925,6 +4438,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "exclusiveMinimum": 0,
               "title": "Cliente Id"
             }
           }
@@ -2940,12 +4454,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2970,6 +4514,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "exclusiveMinimum": 0,
               "title": "Cliente Id"
             }
           }
@@ -2995,12 +4540,52 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de unicidad, estado o clave de idempotencia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -3027,6 +4612,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "exclusiveMinimum": 0,
               "title": "Cliente Id"
             }
           },
@@ -3065,12 +4651,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -3097,6 +4713,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "exclusiveMinimum": 0,
               "title": "Cliente Id"
             }
           }
@@ -3117,17 +4734,65 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AbonoClienteResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AbonoClienteAdminResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AbonoClientePublicResponse"
+                    }
+                  ],
+                  "title": "Response Registrar Abono Cliente Clientes  Cliente Id  Abonos Post"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
           },
           "422": {
-            "description": "Validation Error",
+            "description": "Error de validación del request.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -3256,12 +4921,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -3300,12 +4995,52 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -3332,6 +5067,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "exclusiveMinimum": 0,
               "title": "Producto Id"
             }
           },
@@ -3370,12 +5106,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -3518,12 +5284,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -3544,7 +5340,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/HealthLiveResponse"
+                }
               }
             }
           }
@@ -3564,7 +5362,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/HealthReadyResponse"
+                }
               }
             }
           }
@@ -3584,7 +5384,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/HealthReadyResponse"
+                }
               }
             }
           }
@@ -3595,6 +5397,65 @@
   },
   "components": {
     "schemas": {
+      "AbonoClienteAdminResponse": {
+        "properties": {
+          "movimiento_cuenta_id": {
+            "type": "integer",
+            "title": "Movimiento Cuenta Id"
+          },
+          "movimiento_caja_id": {
+            "type": "integer",
+            "title": "Movimiento Caja Id"
+          },
+          "cliente_id": {
+            "type": "integer",
+            "title": "Cliente Id"
+          },
+          "turno_caja_id": {
+            "type": "integer",
+            "title": "Turno Caja Id"
+          },
+          "medio_pago": {
+            "type": "string",
+            "title": "Medio Pago"
+          },
+          "monto": {
+            "type": "string",
+            "title": "Monto"
+          },
+          "saldo_anterior": {
+            "type": "string",
+            "title": "Saldo Anterior"
+          },
+          "saldo_resultante": {
+            "type": "string",
+            "title": "Saldo Resultante"
+          },
+          "fecha_hora": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Fecha Hora"
+          },
+          "comision_pct_aplicada": {
+            "type": "string",
+            "title": "Comision Pct Aplicada"
+          }
+        },
+        "type": "object",
+        "required": [
+          "movimiento_cuenta_id",
+          "movimiento_caja_id",
+          "cliente_id",
+          "turno_caja_id",
+          "medio_pago",
+          "monto",
+          "saldo_anterior",
+          "saldo_resultante",
+          "fecha_hora",
+          "comision_pct_aplicada"
+        ],
+        "title": "AbonoClienteAdminResponse"
+      },
       "AbonoClienteCreate": {
         "properties": {
           "turno_caja_id": {
@@ -3646,7 +5507,7 @@
         ],
         "title": "AbonoClienteCreate"
       },
-      "AbonoClienteResponse": {
+      "AbonoClientePublicResponse": {
         "properties": {
           "movimiento_cuenta_id": {
             "type": "integer",
@@ -3680,10 +5541,6 @@
             "type": "string",
             "title": "Saldo Resultante"
           },
-          "comision_pct_aplicada": {
-            "type": "string",
-            "title": "Comision Pct Aplicada"
-          },
           "fecha_hora": {
             "type": "string",
             "format": "date-time",
@@ -3700,10 +5557,9 @@
           "monto",
           "saldo_anterior",
           "saldo_resultante",
-          "comision_pct_aplicada",
           "fecha_hora"
         ],
-        "title": "AbonoClienteResponse"
+        "title": "AbonoClientePublicResponse"
       },
       "AjusteStockCreate": {
         "properties": {
@@ -3943,6 +5799,10 @@
           },
           "estado": {
             "type": "string",
+            "enum": [
+              "abierta",
+              "cerrada"
+            ],
             "title": "Estado"
           },
           "fecha_cierre": {
@@ -4492,7 +6352,8 @@
                 "type": "string"
               }
             ],
-            "title": "Subtotal Neto"
+            "title": "Subtotal Neto",
+            "description": "Suma neta de ítems sin IVA discriminado (convención v1.9.0)."
           },
           "descuento_global": {
             "anyOf": [
@@ -4543,7 +6404,8 @@
                 "type": "string"
               }
             ],
-            "title": "Total Factura"
+            "title": "Total Factura",
+            "description": "Total neto ajustado sin IVA discriminado: subtotal_neto - descuento_global + percepciones_iva_iibb + impuestos_internos."
           },
           "actualizar_precios_venta": {
             "type": "boolean",
@@ -4663,6 +6525,18 @@
               }
             ],
             "title": "Anulada Por Username"
+          },
+          "anulada_en": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anulada En"
           },
           "motivo_anulacion": {
             "anyOf": [
@@ -5133,18 +7007,33 @@
         ],
         "title": "EstadoUsuarioRequest"
       },
-      "HTTPValidationError": {
+      "HealthLiveResponse": {
         "properties": {
-          "detail": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationError"
-            },
-            "type": "array",
-            "title": "Detail"
+          "status": {
+            "type": "string",
+            "const": "alive",
+            "title": "Status"
           }
         },
         "type": "object",
-        "title": "HTTPValidationError"
+        "required": [
+          "status"
+        ],
+        "title": "HealthLiveResponse"
+      },
+      "HealthReadyResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ready",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "HealthReadyResponse"
       },
       "HistorialPrecioItem": {
         "properties": {
@@ -5341,7 +7230,8 @@
                 "type": "string"
               }
             ],
-            "title": "Costo Unitario Facturado"
+            "title": "Costo Unitario Facturado",
+            "description": "Costo unitario neto sin IVA discriminado (convención v1.9.0)."
           }
         },
         "type": "object",
@@ -5494,6 +7384,15 @@
             "type": "string",
             "title": "Cantidad"
           },
+          "precio_lista_unitario": {
+            "type": "string",
+            "title": "Precio Lista Unitario"
+          },
+          "descuento_medio_pago_aplicado": {
+            "type": "string",
+            "title": "Descuento Medio Pago Aplicado",
+            "default": "0.00"
+          },
           "precio_unitario_aplicado": {
             "type": "string",
             "title": "Precio Unitario Aplicado"
@@ -5513,6 +7412,7 @@
           "producto_id",
           "producto_nombre",
           "cantidad",
+          "precio_lista_unitario",
           "precio_unitario_aplicado",
           "subtotal",
           "costo_historico"
@@ -5559,6 +7459,15 @@
             "type": "string",
             "title": "Cantidad"
           },
+          "precio_lista_unitario": {
+            "type": "string",
+            "title": "Precio Lista Unitario"
+          },
+          "descuento_medio_pago_aplicado": {
+            "type": "string",
+            "title": "Descuento Medio Pago Aplicado",
+            "default": "0.00"
+          },
           "precio_unitario_aplicado": {
             "type": "string",
             "title": "Precio Unitario Aplicado"
@@ -5574,6 +7483,7 @@
           "producto_id",
           "producto_nombre",
           "cantidad",
+          "precio_lista_unitario",
           "precio_unitario_aplicado",
           "subtotal"
         ],
@@ -6307,6 +8217,152 @@
         ],
         "title": "MensajeResponse"
       },
+      "MovimientoCajaAdminResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "turno_caja_id": {
+            "type": "integer",
+            "title": "Turno Caja Id"
+          },
+          "terminal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminal Id"
+          },
+          "usuario_id": {
+            "type": "integer",
+            "title": "Usuario Id"
+          },
+          "usuario_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usuario Username"
+          },
+          "tipo_movimiento": {
+            "type": "string",
+            "enum": [
+              "gasto_operativo",
+              "retiro_dueno",
+              "cobro_fiado"
+            ],
+            "title": "Tipo Movimiento"
+          },
+          "categoria_gasto": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Categoria Gasto"
+          },
+          "descripcion": {
+            "type": "string",
+            "title": "Descripcion"
+          },
+          "medio_pago": {
+            "type": "string",
+            "title": "Medio Pago"
+          },
+          "monto": {
+            "type": "string",
+            "title": "Monto"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "activa",
+              "anulada"
+            ],
+            "title": "Estado"
+          },
+          "movimiento_cuenta_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Movimiento Cuenta Id"
+          },
+          "anulada_por": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anulada Por"
+          },
+          "anulada_en": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anulada En"
+          },
+          "motivo_anulacion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo Anulacion"
+          },
+          "fecha_hora": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Fecha Hora"
+          },
+          "comision_pct_aplicada": {
+            "type": "string",
+            "title": "Comision Pct Aplicada"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "turno_caja_id",
+          "usuario_id",
+          "tipo_movimiento",
+          "descripcion",
+          "medio_pago",
+          "monto",
+          "estado",
+          "fecha_hora",
+          "comision_pct_aplicada"
+        ],
+        "title": "MovimientoCajaAdminResponse"
+      },
       "MovimientoCajaAnularRequest": {
         "properties": {
           "motivo": {
@@ -6389,7 +8445,7 @@
         ],
         "title": "MovimientoCajaCreate"
       },
-      "MovimientoCajaResponse": {
+      "MovimientoCajaPublicResponse": {
         "properties": {
           "id": {
             "type": "integer",
@@ -6427,6 +8483,11 @@
           },
           "tipo_movimiento": {
             "type": "string",
+            "enum": [
+              "gasto_operativo",
+              "retiro_dueno",
+              "cobro_fiado"
+            ],
             "title": "Tipo Movimiento"
           },
           "categoria_gasto": {
@@ -6451,10 +8512,6 @@
           "monto": {
             "type": "string",
             "title": "Monto"
-          },
-          "comision_pct_aplicada": {
-            "type": "string",
-            "title": "Comision Pct Aplicada"
           },
           "estado": {
             "type": "string",
@@ -6524,11 +8581,10 @@
           "descripcion",
           "medio_pago",
           "monto",
-          "comision_pct_aplicada",
           "estado",
           "fecha_hora"
         ],
-        "title": "MovimientoCajaResponse"
+        "title": "MovimientoCajaPublicResponse"
       },
       "MovimientoCuentaResponse": {
         "properties": {
@@ -6565,6 +8621,13 @@
           },
           "tipo_movimiento": {
             "type": "string",
+            "enum": [
+              "cargo_fiado",
+              "abono_pago",
+              "saldo_favor_devolucion",
+              "uso_saldo_favor",
+              "reversion_anulacion"
+            ],
             "title": "Tipo Movimiento"
           },
           "monto": {
@@ -6606,15 +8669,8 @@
         ],
         "title": "MovimientoCuentaResponse"
       },
-      "MovimientosCajaListadoResponse": {
+      "MovimientosCajaAdminListadoResponse": {
         "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/MovimientoCajaResponse"
-            },
-            "type": "array",
-            "title": "Items"
-          },
           "total": {
             "type": "integer",
             "title": "Total"
@@ -6630,17 +8686,60 @@
           "has_more": {
             "type": "boolean",
             "title": "Has More"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MovimientoCajaAdminResponse"
+            },
+            "type": "array",
+            "title": "Items"
           }
         },
         "type": "object",
         "required": [
-          "items",
           "total",
           "limit",
           "offset",
-          "has_more"
+          "has_more",
+          "items"
         ],
-        "title": "MovimientosCajaListadoResponse"
+        "title": "MovimientosCajaAdminListadoResponse"
+      },
+      "MovimientosCajaPublicListadoResponse": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MovimientoCajaPublicResponse"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "limit",
+          "offset",
+          "has_more",
+          "items"
+        ],
+        "title": "MovimientosCajaPublicListadoResponse"
       },
       "MovimientosCuentaListadoResponse": {
         "properties": {
@@ -6819,7 +8918,51 @@
         ],
         "title": "OperadorResponse"
       },
-      "PagoVentaDetalleResponse": {
+      "PagoVentaDetalleAdminResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "medio_pago": {
+            "type": "string",
+            "title": "Medio Pago"
+          },
+          "monto": {
+            "type": "string",
+            "title": "Monto"
+          },
+          "descuento_aplicado": {
+            "type": "string",
+            "title": "Descuento Aplicado"
+          },
+          "referencia_posnet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referencia Posnet"
+          },
+          "comision_pct_aplicada": {
+            "type": "string",
+            "title": "Comision Pct Aplicada"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "medio_pago",
+          "monto",
+          "descuento_aplicado",
+          "comision_pct_aplicada"
+        ],
+        "title": "PagoVentaDetalleAdminResponse"
+      },
+      "PagoVentaDetallePublicResponse": {
         "properties": {
           "id": {
             "type": "integer",
@@ -6856,7 +8999,7 @@
           "monto",
           "descuento_aplicado"
         ],
-        "title": "PagoVentaDetalleResponse"
+        "title": "PagoVentaDetallePublicResponse"
       },
       "PagoVentaInput": {
         "properties": {
@@ -7312,6 +9455,36 @@
       },
       "ProductoUpdate": {
         "properties": {
+          "codigo_barras": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Codigo Barras",
+            "examples": [
+              "7790001000011"
+            ]
+          },
+          "plu_balanza": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plu Balanza",
+            "examples": [
+              "0101"
+            ]
+          },
           "nombre": {
             "anyOf": [
               {
@@ -7324,6 +9497,60 @@
               }
             ],
             "title": "Nombre"
+          },
+          "categoria_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Categoria Id"
+          },
+          "proveedor_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proveedor Id"
+          },
+          "alicuota_iva": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alicuota Iva"
+          },
+          "margen_objetivo_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMaximum": 100.0,
+                "exclusiveMinimum": -100.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Margen Objetivo Pct"
           },
           "precio_minorista": {
             "anyOf": [
@@ -7534,6 +9761,11 @@
           },
           "tipo_promo": {
             "type": "string",
+            "enum": [
+              "cantidad_mismo_producto",
+              "combo_productos",
+              "descuento_porcentaje"
+            ],
             "title": "Tipo Promo"
           },
           "precio_promocional_total": {
@@ -8091,6 +10323,10 @@
           },
           "estado": {
             "type": "string",
+            "enum": [
+              "abierta",
+              "cerrada"
+            ],
             "title": "Estado"
           },
           "ventas_efectivo": {
@@ -8189,6 +10425,10 @@
           },
           "estado": {
             "type": "string",
+            "enum": [
+              "abierta",
+              "cerrada"
+            ],
             "title": "Estado"
           }
         },
@@ -8279,46 +10519,6 @@
           "modo_vista"
         ],
         "title": "UsuarioSesionResponse"
-      },
-      "ValidationError": {
-        "properties": {
-          "loc": {
-            "items": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "integer"
-                }
-              ]
-            },
-            "type": "array",
-            "title": "Location"
-          },
-          "msg": {
-            "type": "string",
-            "title": "Message"
-          },
-          "type": {
-            "type": "string",
-            "title": "Error Type"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "ctx": {
-            "type": "object",
-            "title": "Context"
-          }
-        },
-        "type": "object",
-        "required": [
-          "loc",
-          "msg",
-          "type"
-        ],
-        "title": "ValidationError"
       },
       "VentaAnularRequest": {
         "properties": {
@@ -8508,12 +10708,50 @@
             ],
             "title": "Estado"
           },
-          "pagos": {
-            "items": {
-              "$ref": "#/components/schemas/PagoVentaDetalleResponse"
-            },
-            "type": "array",
-            "title": "Pagos"
+          "anulada_por": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anulada Por"
+          },
+          "anulada_por_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anulada Por Username"
+          },
+          "anulada_en": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anulada En"
+          },
+          "motivo_anulacion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo Anulacion"
           },
           "items": {
             "items": {
@@ -8521,6 +10759,13 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "pagos": {
+            "items": {
+              "$ref": "#/components/schemas/PagoVentaDetalleAdminResponse"
+            },
+            "type": "array",
+            "title": "Pagos"
           }
         },
         "type": "object",
@@ -8535,8 +10780,8 @@
           "total_venta",
           "descuento_total_aplicado",
           "estado",
-          "pagos",
-          "items"
+          "items",
+          "pagos"
         ],
         "title": "VentaDetalleAdminResponse"
       },
@@ -8613,12 +10858,50 @@
             ],
             "title": "Estado"
           },
-          "pagos": {
-            "items": {
-              "$ref": "#/components/schemas/PagoVentaDetalleResponse"
-            },
-            "type": "array",
-            "title": "Pagos"
+          "anulada_por": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anulada Por"
+          },
+          "anulada_por_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anulada Por Username"
+          },
+          "anulada_en": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anulada En"
+          },
+          "motivo_anulacion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo Anulacion"
           },
           "items": {
             "items": {
@@ -8626,6 +10909,13 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "pagos": {
+            "items": {
+              "$ref": "#/components/schemas/PagoVentaDetallePublicResponse"
+            },
+            "type": "array",
+            "title": "Pagos"
           }
         },
         "type": "object",
@@ -8640,8 +10930,8 @@
           "total_venta",
           "descuento_total_aplicado",
           "estado",
-          "pagos",
-          "items"
+          "items",
+          "pagos"
         ],
         "title": "VentaDetallePublicResponse"
       },
@@ -8855,6 +11145,80 @@
           "has_more"
         ],
         "title": "VentasPageResponse"
+      },
+      "ProblemDetails": {
+        "properties": {
+          "type": {
+            "default": "about:blank",
+            "description": "URI que identifica el tipo de problema.",
+            "title": "Type",
+            "type": "string"
+          },
+          "title": {
+            "description": "Resumen corto y estable del error.",
+            "title": "Title",
+            "type": "string"
+          },
+          "status": {
+            "description": "Código HTTP.",
+            "title": "Status",
+            "type": "integer"
+          },
+          "detail": {
+            "description": "Explicación específica del error.",
+            "title": "Detail",
+            "type": "string"
+          },
+          "instance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Ruta o recurso afectado.",
+            "title": "Instance"
+          },
+          "code": {
+            "description": "Código de error de dominio estable.",
+            "title": "Code",
+            "type": "string"
+          },
+          "trace_id": {
+            "description": "Identificador de traza coincidente con X-Request-ID.",
+            "title": "Trace Id",
+            "type": "string"
+          },
+          "errors": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Detalle sanitizado de errores de validación (422).",
+            "title": "Errors"
+          }
+        },
+        "required": [
+          "title",
+          "status",
+          "detail",
+          "code",
+          "trace_id"
+        ],
+        "title": "ProblemDetails",
+        "type": "object"
       }
     },
     "securitySchemes": {

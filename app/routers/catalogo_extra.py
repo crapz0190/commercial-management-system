@@ -140,11 +140,23 @@ def listar_medios_pago(
     responses={**ADMIN_RESPONSES, **NOT_FOUND_RESPONSE},
 )
 def actualizar_medio_pago(
-    medio_pago: Annotated[str, Path(pattern=r"^[A-Za-z0-9_]{2,20}$")],
+    medio_pago: Annotated[
+        str,
+        Path(
+            pattern=r"^[A-Za-z0-9_]{2,20}$",
+            description=(
+                "Clave natural (slug) del medio de pago en config_medios_pago "
+                "(no es un ID numérico). Consultar los valores vigentes en GET /medios-pago; "
+                "el servicio normaliza a minúsculas antes de buscar."
+            ),
+            examples=["efectivo"],
+        ),
+    ],
     datos: MedioPagoUpdate,
     request: Request,
     admin: AdminUser,
 ):
+    """Actualiza configuración comercial y bancaria de un medio de pago por slug (solo Admin)."""
     return catalogo_extra_service.actualizar_medio_pago(
         medio_pago,
         datos,

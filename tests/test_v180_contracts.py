@@ -195,3 +195,57 @@ def test_v180_rechaza_cuenta_corriente_y_saldo_favor_en_caja_y_abonos(
         assert resp_abono.status_code == 422
     finally:
         app.dependency_overrides.clear()
+
+
+def test_patch_medio_pago_contrato_slug_y_validaciones(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import catalogo_extra_service
+
+    parametros = app.openapi()["paths"]["/medios-pago/{medio_pago}"]["patch"]["parameters"]
+    param_medio = next(p for p in parametros if p["name"] == "medio_pago")
+    assert param_medio["in"] == "path"
+    assert param_medio["schema"]["type"] == "string"
+    assert param_medio["schema"]["pattern"] == r"^[A-Za-z0-9_]{2,20}$"
+
+    client = TestClient(app)
+    assert client.patch("/medios-pago/efectivo", json={"activo": True}).status_code == 401
+
+    capturado: dict[str, object] = {}
+
+    def fake_actualizar(
+        medio_pago: str,
+        datos: object,
+        *,
+        usuario_id: int,
+        ip_origen: str | None = None,
+    ) -> dict[str, object]:
+        capturado["medio_pago"] = medio_pago
+        capturado["usuario_id"] = usuario_id
+        return {
+            "medio_pago": medio_pago.strip().lower(),
+            "descripcion": "Efectivo",
+            "comision_bancaria_pct": Decimal("0.00"),
+            "porcentaje_descuento": Decimal("0.00"),
+            "dias_acreditacion": 0,
+            "permite_promociones": True,
+            "activo": True,
+        }
+
+    monkeypatch.setattr(catalogo_extra_service, "actualizar_medio_pago", fake_actualizar)
+    app.dependency_overrides[get_current_user] = lambda: _fake_user("admin")
+    try:
+        assert client.patch("/medios-pago/a", json={"activo": True}).status_code == 422
+        assert client.patch("/medios-pago/efec-tivo", json={"activo": True}).status_code == 422
+        assert client.patch("/medios-pago/efectivo", json={}).status_code == 422
+        assert client.patch("/medios-pago/efectivo", json={"activo": None}).status_code == 422
+
+        resp = client.patch("/medios-pago/EFECTIVO", json={"activo": True})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert resp.status_code == 200
+    assert capturado == {"medio_pago": "EFECTIVO", "usuario_id": 1}
+    body = resp.json()
+    assert body["medio_pago"] == "efectivo"
+    assert "comision_bancaria_pct" in body
+    assert "dias_acreditacion" in body
+
