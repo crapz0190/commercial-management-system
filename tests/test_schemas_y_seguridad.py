@@ -133,3 +133,132 @@ def test_settings_rechaza_db_password_vacio_en_entornos_no_dev(
             db_password=SecretStr(password),
             jwt_secret_key=SecretStr("a" * 32),
         )
+
+
+def test_settings_cors_default_normalizacion_y_bloqueo_wildcard() -> None:
+    dev = Settings(_env_file=None, app_env="development")  # type: ignore[call-arg]
+    assert dev.cors_origins == []
+
+    normalizado = Settings(  # type: ignore[call-arg]
+        _env_file=None,
+        app_env="development",
+        cors_origins=["  http://localhost:5173/  ", "", "   ", "https://pos.ejemplo.com///"],
+    )
+    assert normalizado.cors_origins == ["http://localhost:5173", "https://pos.ejemplo.com"]
+
+    for env in ("staging", "production"):
+        for origen in (["*"], [" * "], ["http://localhost:5173", "*/"]):
+            with pytest.raises(ValidationError):
+                Settings(  # type: ignore[call-arg]
+                    _env_file=None,
+                    app_env=env,  # type: ignore[arg-type]
+                    db_password=SecretStr("p" * 24),
+                    jwt_secret_key=SecretStr("x" * 48),
+                    cors_origins=origen,
+                )
+
+
+def test_settings_rechaza_secretos_debiles_y_pool_invalido() -> None:
+    with pytest.raises(ValidationError):
+        Settings(  # type: ignore[call-arg]
+            _env_file=None,
+            db_pool_min_size=5,
+            db_pool_max_size=2,
+        )
+
+    for env in ("staging", "production"):
+        with pytest.raises(ValidationError):
+            Settings(  # type: ignore[call-arg]
+                _env_file=None,
+                app_env=env,  # type: ignore[arg-type]
+                db_password=SecretStr("cambiar_esta_clave"),
+                jwt_secret_key=SecretStr("x" * 48),
+            )
+
+        for secreto in (
+            "corto",
+            "dev_secret_key_cambiar_en_produccion_2026",
+            "cambiar_por_clave_hexadecimal_generada_con_secrets_token_hex_32",
+            "change_me_" + "a" * 32,
+        ):
+            with pytest.raises(ValidationError):
+                Settings(  # type: ignore[call-arg]
+                    _env_file=None,
+                    app_env=env,  # type: ignore[arg-type]
+                    db_password=SecretStr("p" * 24),
+                    jwt_secret_key=SecretStr(secreto),
+                )
+
+
+def test_docs_deshabilitados_en_produccion_y_cors_expose_headers() -> None:
+    import json
+    import os
+    import subprocess
+    import sys
+
+    script_prod = """
+from fastapi.testclient import TestClient
+from app.main import app
+
+client = TestClient(app)
+for ruta in ("/docs", "/redoc", "/openapi.json"):
+    assert client.get(ruta).status_code == 404, ruta
+
+resp = client.get("/health/live", headers={"Origin": "http://localhost:5173"})
+assert resp.status_code == 200
+assert resp.headers.get("access-control-allow-origin") == "http://localhost:5173"
+expuestos = resp.headers.get("access-control-expose-headers", "").lower()
+assert "x-request-id" in expuestos
+assert "x-idempotent-replay" in expuestos
+
+preflight = client.options(
+    "/ventas",
+    headers={
+        "Origin": "http://localhost:5173",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "Authorization, Content-Type, Idempotency-Key",
+    },
+)
+assert preflight.status_code == 200
+assert "x-request-id" in preflight.headers
+"""
+    env_prod = {
+        **os.environ,
+        "APP_ENV": "production",
+        "DB_PASSWORD": "p" * 24,
+        "JWT_SECRET_KEY": "x" * 48,
+        "CORS_ORIGINS": json.dumps(["http://localhost:5173"]),
+    }
+    proc_prod = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", script_prod],
+        env=env_prod,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_prod.returncode == 0, proc_prod.stderr or proc_prod.stdout
+
+    script_dev = """
+from fastapi.testclient import TestClient
+from app.main import app
+
+client = TestClient(app)
+for ruta in ("/docs", "/redoc", "/openapi.json"):
+    assert client.get(ruta).status_code == 200, ruta
+assert "access-control-allow-origin" not in client.get(
+    "/health/live", headers={"Origin": "http://localhost:5173"}
+).headers
+"""
+    env_dev = {
+        **os.environ,
+        "APP_ENV": "development",
+        "CORS_ORIGINS": "[]",
+    }
+    proc_dev = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", script_dev],
+        env=env_dev,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_dev.returncode == 0, proc_dev.stderr or proc_dev.stdout
