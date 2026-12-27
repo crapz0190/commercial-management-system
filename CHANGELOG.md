@@ -4,6 +4,34 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 
 ---
 
+## [Unreleased]
+
+_(Preparación para `1.9.0`: renombrar al cerrar la rama `chore/prod-readiness`.)_
+
+### Agregado
+
+- **Contrato OpenAPI y utilidades compartidas (`app/core/openapi.py`, `app/schemas/errors.py`, `app/core/dates.py`):** esquema reutilizable `ProblemDetails` (RFC 9457) para respuestas `422` y helpers de respuestas de error y zona horaria AR.
+- **Exportación de contrato:** archivo `openapi.json` base generado desde la aplicación para integración con `openapi-typescript`.
+- **Cobertura de tests de contrato e integración:**
+  - Contrato, `401` y `Cache-Control: no-store` en `GET /auth/me`.
+  - Contrato, `401`, `422` y filtrado de costos/inactivos según `rol` y `modo_vista` en `GET /productos/{producto_id}`.
+  - Validación de slug (`^[A-Za-z0-9_]{2,20}$`), `401`, `422` y normalización a minúsculas en `PATCH /medios-pago/{medio_pago}`.
+  - Verificación de esquema de migración `004_integridad_analitica.sql` y contratos `v1.8.0`.
+
+### Cambiado
+
+- **Versión de la API:** elevada a `1.9.0` en `app/main.py` y `README.md`.
+- **Configuración inicial de medios de pago (`config_medios_pago`):** `porcentaje_descuento` inicial ajustado a `0.00` (el valor vigente queda editable vía `PATCH /medios-pago/{medio_pago}`).
+- **Hardening y consistencia en `app/`:** consolidación de contratos OpenAPI, manejo de errores RFC 9457 y fechas AR en routers, schemas y servicios.
+- **Documentación de `PATCH /medios-pago/{medio_pago}`:** aclarado en OpenAPI y `README.md` que `{medio_pago}` es un slug textual (no un ID numérico).
+- **CI (`.github/workflows/ci.yml`):** pipeline de verificaciones de backend actualizado.
+
+### Corregido
+
+- **Tests de detalle de venta (`tests/test_api_contracts.py`):** mock de `fake_detalle` actualizado con `precio_lista_unitario` y `comision_pct_aplicada` requeridos tras la migración `004_integridad_analitica.sql`.
+
+---
+
 ## [1.8.0] - 2026-12-22
 
 ### Agregado
@@ -23,6 +51,8 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 
 - `combo_productos` en promociones y `saldo_favor_devolucion` en movimientos de caja.
 
+---
+
 ## [1.7.0] - 2026-12-22
 
 ### Agregado
@@ -30,12 +60,14 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 - **Migración `database/migrations/004_integridad_analitica.sql`:** trazabilidad de anulación en `ventas` y `compras` (`anulada_por`, `anulada_en`, `motivo_anulacion`), snapshots inmutables (`precio_lista_unitario` y `descuento_medio_pago` en `detalle_ventas`, `comision_pct_aplicada` en `pagos_venta` y `movimientos_caja`), baja lógica en `clientes` (`activo`) y `movimientos_caja` (`estado` y vínculo `movimiento_cuenta_id`), tipo `reversion_anulacion` en `movimientos_cuenta_cliente` y guarda `cantidad_ajuste <> 0` en `ajustes_stock`.
 - **Vista BI `vw_top_productos_30d`:** ranking móvil de los últimos 30 días en hora local AR, expuesto en `GET /bi/top-productos-30d` y cubierto por `tests/test_db_integration.py`.
 
-### Modificado
+### Cambiado
 
 - **`anular_venta` y `registrar_venta`:** persistencia de snapshots de precio de lista, descuento por medio de pago y comisión bancaria; bloqueo de clientes inactivos; reversión automática de `cargo_fiado` y `uso_saldo_favor` con registro `reversion_anulacion`; auditoría de `turno_estaba_cerrado` y `cuenta_corriente_revertida`.
 - **`anular_compra` y `registrar_lote_desposte`:** validación de compra origen activa en desposte; bloqueo de anulación de compras ya despostadas (`PURCHASE_HAS_DESPOSTE`); reversión segura de costos/precios usando `historial_precios` cuando no hubo cambios posteriores.
 - **Vistas BI y arqueo de caja:** `cerrar_turno` y `vw_balance_ingresos_vs_egresos` filtran `movimientos_caja` por `estado = 'activa'`, las comisiones usan snapshots históricos (incluidos cobros de fiado), `vw_resumen_financiero_diario` separa descuentos de promoción, y `vw_top_50_productos`/`vw_cuentas_por_cobrar` suman `activo`, `margen_pct` y `ultima_venta`.
 - **Versión de la API (`app/main.py`):** actualizada a `1.7.0`.
+
+---
 
 ## [1.6.0] - 2026-12-22
 
@@ -46,9 +78,11 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 - **Migración `database/migrations/003_listados_indices.sql`:** índices compuestos en `ventas`, `compras` y `lotes_desposte`, integrada también en `.github/workflows/ci.yml`.
 - **Tests RBAC e integración PostgreSQL:** contratos de autorización para `/anular` en `tests/test_api_contracts.py` y pruebas reales de listados paginados y manejo de `NotFoundError` en `tests/test_db_integration.py`.
 
-### Modificado
+### Cambiado
 
 - **Versión de la API (`app/main.py`):** actualizada a `1.6.0`.
+
+---
 
 ## [1.5.1] - 2026-12-22
 
@@ -58,7 +92,7 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 - **Recuperación de clave y bajas (`app/services/auth_service.py`):** validación de existencia/estado del token y de `usuarios.activo` antes de ejecutar Argon2id; al dar de baja un operador se expiran y limpian (`token_hash = NULL`) sus solicitudes pendientes o aprobadas.
 - **Catálogo (`app/routers/productos.py`):** los usuarios con rol `cajero` solo pueden listar productos activos (`solo_activos=True`).
 
-### Modificado
+### Cambiado
 
 - **Hardening HTTP y CORS (`app/main.py`, `app/config.py`):** versión `1.5.1`, deshabilitación de `/docs`, `/redoc` y `/openapi.json` en `production`, headers defensivos (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Cache-Control: no-store` en `/auth/*`), bloqueo de `CORS_ORIGINS=["*"]` en `staging`/`production`, `expose_headers` para `X-Request-ID` y `X-Idempotent-Replay`, y `/health/ready` sin exponer `current_database()`.
 - **Validaciones de entrada (`app/schemas/`):** formato `[A-Za-z0-9._-]{3,50}` en `CajeroCreateRequest.username` y rechazo de `producto_id` duplicado en `CompraCreate.items` y `LoteDesposteCreate.cortes`.
@@ -67,6 +101,8 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 ### Agregado
 
 - **Tests RBAC y headers (`tests/test_api_contracts.py`):** 4 nuevos tests verificando `401` sin token en rutas privadas, `403` para `cajero` en endpoints `admin`, ocultamiento de costos en `modo_vista="cajero"` y `Cache-Control: no-store` en `/auth/*` (41 tests totales).
+
+---
 
 ## [1.5.0] - 2026-12-21
 
@@ -78,7 +114,7 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 - Manejo global de errores RFC 9457 (`application/problem+json`), trazabilidad `X-Request-ID`, `app/core/dependencies.py` y probes `/health/live` y `/health/ready`.
 - Suite `pytest` (unitarios, contratos HTTP, seguridad y tests de integración DB), GitHub Actions (`.github/workflows/ci.yml`), `Dockerfile`, `.dockerignore` y `docker-compose.yml`.
 
-### Modificado
+### Cambiado
 
 - Cálculo de precios en compras generales y desposte (HU-06) unificado a **margen sobre venta** (`Costo / (1 - m)`).
 - Vistas analíticas BI (`database/views_analiticas.sql`) ajustadas a `America/Argentina/Buenos_Aires` y separando devengado vs. percibido.
@@ -86,7 +122,11 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 - Ocultamiento de costos/márgenes a cajeros (`admin` en `modo_vista="cajero"` incluido), validación de dígito verificador EAN-13 en balanza y cuadre fiscal en `CompraCreate`.
 - Hashes Argon2id reales en `database/seeds/datos_prueba.sql` (solo desarrollo).
 
+---
+
 ## [v1.5] - 2026-12-20
+
+_(Etiqueta histórica previa a la adopción de SemVer en `[1.5.0]`.)_
 
 ### Agregado
 
@@ -95,18 +135,13 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
   - **`app/services/productos_service.py`:** Lógica de búsqueda por `EAN-13`, código interno (`INT-xxx`) o `PLU`, parser de etiquetas de balanza (`20` para peso en gramos / `21` para importe) y registro automático en `historial_precios` al modificar costo o precio minorista.
   - **`app/routers/productos.py`:** Endpoints `GET /productos/escanear/{codigo}`, `GET /productos`, `POST /productos` y `PATCH /productos/{producto_id}` protegidos con las dependencias de `app/routers/auth.py` (`get_current_user` y `require_admin`) mediante `Annotated`.
 
-### Modificado
+### Cambiado
 
 - **`app/main.py`:** Registro del router `/productos` en la instancia principal de FastAPI.
 
-### Próximo paso
-
-- Sincronizar `docs/03_arquitectura_datos_er.md` con las columnas incorporadas en `v1.3`.
-- Iniciar el módulo de **Ventas, Promociones y Descuentos por Medio de Pago** (`v1.3`) o **Compras y Desposte**.
-
 ---
 
-## [v1.4] - 2026-12-19
+## [1.4.0] - 2026-12-19
 
 ### Agregado
 
@@ -114,51 +149,40 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
   - **Pool compartido (`ConnectionPool`):** Configurado con `min_size=2`, `max_size=10` y `row_factory=dict_row` para reutilizar conexiones entre las 3 terminales concurrentes (PC-1, PC-2, PC-3) sin abrir y cerrar sockets en cada petición HTTP.
   - **Transacciones seguras y automáticas (`get_db_cursor`):** Implementación mediante `@contextmanager` (tipado con `Generator[psycopg.Cursor, None, None]` según las convenciones estrictas de Pylance) y el bloque nativo `with conn.transaction():` para garantizar `COMMIT` automático ante éxito o `ROLLBACK` ante cualquier excepción.
   - **Control explícito de ciclo de vida (`open_pool` / `close_pool`):** Inicialización diferida (`open=False`) para conectar la apertura y el cierre ordenado del pool al _lifespan_ de FastAPI.
-- **Módulo de autenticación y seguridad en 4 capas (Seguridad v1.2):** Refactorización de la lógica de autenticación siguiendo el patrón de separación de responsabilidades (`core`, `schemas`, `services`, `routers`):
+- **Módulo de autenticación y seguridad en 4 capas (Seguridad v1.2):** Refactorización siguiendo el patrón de separación de responsabilidades (`core`, `schemas`, `services`, `routers`):
   - **`app/core/security.py`:** Hashing y verificación de contraseñas con **Argon2id** (`pwdlib[argon2]`), _hashing_ SHA-256 para tokens de recuperación, generación y decodificación de tokens **JWT** (`PyJWT` usando `SecretStr.get_secret_value()` de `app/config.py`) y utilidad centralizada `registrar_auditoria`.
   - **`app/schemas/auth.py`:** Modelos Pydantic de validación de entrada (`LoginRequest`, `CajeroCreateRequest`, `EstadoUsuarioRequest`, `SolicitudRecuperacionRequest`, `ResolverSolicitudRequest` y `RestablecerClaveRequest`) con validación de correo (`EmailStr` / `email-validator`).
   - **`app/services/auth_service.py`:** Capa de negocio y consultas SQL para autenticación dual (username o email), soporte de cambio de vista (`admin` / `cajero`), alta de operadores, baja lógica (`activo = FALSE`), y flujo completo de recuperación de clave supervisada en 4 pasos con bloqueo transaccional (`FOR UPDATE`) y registro en `logs_auditoria`.
   - **`app/routers/auth.py`:** Endpoints HTTP finos bajo el prefijo `/auth` y dependencias modernas de FastAPI (`Annotated[..., Depends(...)]`) para `get_current_user` y `require_admin`.
 - **Punto de entrada de la API (`app/main.py`):** Configuración principal de FastAPI con _lifespan_ asíncrono (`open_pool` / `close_pool`), registro del router `/auth` y endpoint de verificación `GET /health` validando conectividad en tiempo real contra `gestion_comercial_db`.
 
-### Modificado
+### Cambiado
 
 - **Versión del backend (`app/main.py`):** Actualización de los metadatos de OpenAPI/Swagger UI y verificación de endpoints interactivos en `/docs` con autorización Bearer JWT.
 
-### Próximo paso
-
-- Sincronizar `docs/03_arquitectura_datos_er.md` documentando las columnas incorporadas en `v1.3`.
-- Iniciar el módulo de **Catálogo y Productos** (`schemas/`, `services/` y `routers/` para gestión de stock, códigos `EAN-13`/`PLU` e historial de precios).
-
 ---
 
-## \[v1.3\] - 2026-12-15
+## [1.3.0] - 2026-12-15
 
 ### Agregado
 
 - **Descuentos porcentuales por medio de pago (`config_medios_pago`):** Incorporación de `porcentaje_descuento` (configurado inicialmente con 15% en efectivo y 10% en transferencia y débito) y habilitación de promociones para pagos con tarjeta de débito (`permite_promociones = TRUE`).
 - **Protección de margen por artículo (`productos`):** Incorporación de la bandera booleana `aplica_descuento_medio_pago` (`DEFAULT TRUE`) para excluir productos de margen reducido o negativo (cigarrillos, cargas virtuales o cortes en oferta puntual) de los descuentos generales por medio de pago.
 - **Trazabilidad financiera en pagos (`pagos_venta`):** Incorporación de `descuento_aplicado` para registrar el ahorro exacto otorgado en cada línea de pago y soportar cierres de caja con pagos mixtos proporcionales.
-- **Configuración base del backend (`app/config.py` y `.env.example`):** Inicialización del paquete `app/` con validación de variables de entorno mediante `pydantic-settings` (`ROUNDING_MULTIPLE=50`, credenciales de PostgreSQL y parámetros `JWT`).
-- **Datos sintéticos v1.3 (`database/seeds/datos_prueba.sql`):** Actualización de productos y ventas simuladas incorporando exclusión de descuento en carne picada y aplicación real de descuentos en efectivo (15%) y débito (10%).
-- **Módulo de configuración centralizada (`app/config.py` y `app/__init__.py`):** Implementación de gestión de entorno basada en `pydantic-settings` siguiendo los estándares de producción de FastAPI y la metodología _Twelve-Factor App_:
-  - **Tipado fuerte y validación temprana (_Fail-Fast_):** Conversión y verificación automática de variables de entorno (`DB_PORT`, `ROUNDING_MULTIPLE=50`, `JWT_EXPIRE_MINUTES`) al iniciar la aplicación.
+- **Configuración centralizada (`app/config.py`, `app/__init__.py` y `.env.example`):** Gestión de entorno con `pydantic-settings` siguiendo _Twelve-Factor App_:
+  - **Tipado fuerte y validación temprana (_Fail-Fast_):** Conversión y verificación automática de variables (`DB_PORT`, `ROUNDING_MULTIPLE=50`, `JWT_EXPIRE_MINUTES`) al iniciar la aplicación.
   - **Protección de credenciales (`SecretStr`):** Enmascaramiento automático de `DB_PASSWORD` y `JWT_SECRET_KEY` para evitar filtraciones accidentales en logs o trazas de error.
-  - **Blindaje de entorno (`@model_validator` y `@lru_cache`):** Bloqueo de arranque en producción (`APP_ENV=production`) si permanece configurada la clave JWT por defecto, e instanciación cacheada para optimizar rendimiento e inyección de dependencias en pruebas.
+  - **Blindaje de entorno (`@model_validator` y `@lru_cache`):** Bloqueo de arranque en producción (`APP_ENV=production`) si permanece configurada la clave JWT por defecto, e instanciación cacheada para rendimiento e inyección de dependencias en pruebas.
+- **Datos sintéticos v1.3 (`database/seeds/datos_prueba.sql`):** Actualización de productos y ventas simuladas incorporando exclusión de descuento en carne picada y aplicación real de descuentos en efectivo (15%) y débito (10%).
 
-### Modificado
+### Cambiado
 
 - **Regla de cálculo comercial en mostrador:** Definición del criterio de mayor beneficio automático para el cliente ($\min(\text{Precio Góndola con \% medio de pago}, \text{Precio Combo})$) sin acumulación de descuentos sobre promociones fijas.
 - **Propiedad de esquema en PostgreSQL (`gestion_comercial_db`):** Reconstrucción limpia del esquema `public` bajo la propiedad directa del usuario de aplicación (`crapz`).
 
-### Próximo paso
-
-- Implementar el módulo de conexión a base de datos en Python (`app/database.py`) utilizando `psycopg` y `settings.database_url`.
-- Sincronizar `docs/03_arquitectura_datos_er.md` documentando las columnas incorporadas en `v1.3`.
-
 ---
 
-## \[v1.2\] - 2026-12-15
+## [1.2.0] - 2026-12-15
 
 ### Agregado
 
@@ -167,13 +191,13 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 - **Optimización de índices:** Creación de índice parcial (`idx_solicitudes_pendientes`) para consultas instantáneas de aprobaciones en espera e índice descendente (`idx_auditoria_fecha`) para lectura rápida de eventos recientes.
 - **Datos sintéticos v1.2 (`database/seeds/datos_prueba.sql`):** Actualización de usuarios con trazabilidad de alta, solicitud pendiente de ejemplo y evento inicial de auditoría.
 
-### Modificado
+### Cambiado
 
 - **Tabla `usuarios`:** Incorporación de `email` único obligatorio, `creado_por` (auto-referencia al administrador que dio de alta el perfil), `email_verificado` y `ultimo_acceso`, manteniendo baja lógica (`activo = FALSE`) para preservar integridad referencial.
 
 ---
 
-## \[v1.1\] - 2026-12-14
+## [1.1.0] - 2026-12-14
 
 ### Agregado
 
@@ -184,13 +208,13 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
   - `vw_cuentas_por_cobrar`: Estado consolidado de deuda y crédito disponible por cliente.
   - `vw_balance_ingresos_vs_egresos`: Flujo neto mensual cruzando ventas, compras activas y gastos operativos (incluyendo mantenimiento/energía de equipos de frío).
 
-### Modificado
+### Cambiado
 
 - **Tabla `compras`:** Incorporación de control de estado (`activa`, `anulada`), `anulada_por` y `motivo_anulacion` para revertir facturas mal cargadas sin eliminar registros históricos.
 
 ---
 
-## \[v1.0\] - 2026-12-13
+## [1.0.0] - 2026-12-13
 
 ### Agregado
 
