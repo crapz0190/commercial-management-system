@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   checks:
     runs-on: ubuntu-latest
@@ -46,6 +53,18 @@ jobs:
 
       - name: Mypy (tipado estático)
         run: uv run mypy app/ tests/
+
+      - name: Verificar openapi.json sincronizado
+        run: |
+          uv run python -c '
+          import json
+          from pathlib import Path
+          from app.main import app
+
+          actual = json.loads(Path("openapi.json").read_text(encoding="utf-8"))
+          generado = json.loads(json.dumps(app.openapi()))
+          assert actual == generado, "openapi.json desactualizado; regenerarlo antes de pushear"
+          '
 
       - name: Aplicar esquema, migraciones y vistas BI
         run: |
