@@ -73,6 +73,9 @@ def test_v180_rutas_sin_token_devuelven_401():
         ("GET", "/caja/turnos"),
         ("GET", "/caja/turnos/actual"),
         ("GET", "/caja/movimientos"),
+        ("POST", "/clientes/1/abonos"),
+        ("POST", "/caja/movimientos"),
+        ("POST", "/caja/movimientos/1/anular"),
     ]
     for method, url in casos:
         resp = client.request(method, url)
@@ -160,3 +163,35 @@ def test_v180_validaciones_pydantic():
 
     with pytest.raises(ValidationError):
         ClienteUpdate(limite_credito=None)
+
+
+@pytest.mark.parametrize("medio_invalido", ["cuenta_corriente", "saldo_a_favor"])
+def test_v180_rechaza_cuenta_corriente_y_saldo_favor_en_caja_y_abonos(
+    medio_invalido: str,
+) -> None:
+    app.dependency_overrides[get_current_user] = lambda: _fake_user("admin")
+    try:
+        client = TestClient(app)
+        resp_caja = client.post(
+            "/caja/movimientos",
+            json={
+                "turno_caja_id": 1,
+                "tipo_movimiento": "gasto_operativo",
+                "descripcion": "Pago no valido",
+                "medio_pago": medio_invalido,
+                "monto": 1000,
+            },
+        )
+        assert resp_caja.status_code == 422
+
+        resp_abono = client.post(
+            "/clientes/1/abonos",
+            json={
+                "turno_caja_id": 1,
+                "medio_pago": medio_invalido,
+                "monto": 1000,
+            },
+        )
+        assert resp_abono.status_code == 422
+    finally:
+        app.dependency_overrides.clear()
