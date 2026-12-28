@@ -4,12 +4,12 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 
 ---
 
-## [Unreleased]
-
-_(Preparación para `1.9.0`: renombrar al cerrar la rama `chore/prod-readiness`.)_
+## [1.9.0] - 2026-12-27
 
 ### Agregado
 
+- **Rehidratación de sesión y lectura de producto por ID:** `GET /auth/me` (con `Cache-Control: no-store` para restaurar sesión, `rol` y `modo_vista`) y `GET /productos/{producto_id}` (con filtrado de costos e inactivos según rol y vista).
+- **Runner idempotente de migraciones (`scripts/migrate.py`):** aplica `schema.sql` en bases vacías y migraciones pendientes (`001`–`004` y futuras) registradas en `schema_migrations` con checksum SHA-256, recrea `views_analiticas.sql` manejando su transacción propia e incluye `--baseline` para bases existentes.
 - **Contrato OpenAPI y utilidades compartidas (`app/core/openapi.py`, `app/schemas/errors.py`, `app/core/dates.py`):** esquema reutilizable `ProblemDetails` (RFC 9457) para respuestas `422` y helpers de respuestas de error y zona horaria AR.
 - **Exportación de contrato:** archivo `openapi.json` base generado desde la aplicación para integración con `openapi-typescript`.
 - **Cobertura de tests de contrato e integración:**
@@ -20,7 +20,7 @@ _(Preparación para `1.9.0`: renombrar al cerrar la rama `chore/prod-readiness`.
 
 ### Cambiado
 
-- **Versión de la API:** elevada a `1.9.0` en `app/main.py` y `README.md`.
+- **Versión de la API:** elevada a `1.9.0` en `app/main.py`, `pyproject.toml`, `uv.lock` y `README.md`.
 - **Configuración inicial de medios de pago (`config_medios_pago`):** `porcentaje_descuento` inicial ajustado a `0.00` (el valor vigente queda editable vía `PATCH /medios-pago/{medio_pago}`).
 - **Hardening y consistencia en `app/`:** consolidación de contratos OpenAPI, manejo de errores RFC 9457 y fechas AR en routers, schemas y servicios.
 - **Documentación de `PATCH /medios-pago/{medio_pago}`:** aclarado en OpenAPI y `README.md` que `{medio_pago}` es un slug textual (no un ID numérico).
