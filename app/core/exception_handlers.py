@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Mapping
 from contextvars import ContextVar
 from typing import Any
 from uuid import uuid4
@@ -33,6 +34,7 @@ def _problem_response(
     title: str,
     detail: str,
     errors: list[dict[str, Any]] | None = None,
+    extra_headers: Mapping[str, str] | None = None,
 ) -> JSONResponse:
     trace_id = _resolver_trace_id(request)
     payload: dict[str, Any] = {
@@ -46,11 +48,23 @@ def _problem_response(
     }
     if errors is not None:
         payload["errors"] = errors
+
+    headers: dict[str, str] = dict(extra_headers) if extra_headers else {}
+    headers["X-Request-ID"] = trace_id
+    headers.setdefault("X-Content-Type-Options", "nosniff")
+    headers.setdefault("X-Frame-Options", "DENY")
+    headers.setdefault("Referrer-Policy", "no-referrer")
+    path = request.url.path
+    if path == "/auth" or path.startswith("/auth/"):
+        headers["Cache-Control"] = "no-store"
+    if status_code == status.HTTP_401_UNAUTHORIZED and code != "INVALID_CREDENTIALS":
+        headers.setdefault("WWW-Authenticate", "Bearer")
+
     return JSONResponse(
         status_code=status_code,
         content=payload,
         media_type="application/problem+json",
-        headers={"X-Request-ID": trace_id},
+        headers=headers,
     )
 
 
@@ -73,6 +87,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             code=f"HTTP_{exc.status_code}",
             title="Error HTTP",
             detail=str(exc.detail),
+            extra_headers=exc.headers,
         )
 
     @app.exception_handler(RequestValidationError)
@@ -110,6 +125,18 @@ def register_exception_handlers(app: FastAPI) -> None:
             detail="Ya existe un registro con ese identificador único.",
         )
 
+    @app.exception_handler(pg_errors.SerializationFailure)
+    @app.exception_handler(pg_errors.DeadlockDetected)
+    async def handle_db_retryable_conflict(request: Request, exc: Exception) -> JSONResponse:
+        logger.warning("Conflicto de concurrencia en DB: %s", type(exc).__name__)
+        return _problem_response(
+            request,
+            status_code=status.HTTP_409_CONFLICT,
+            code="DB_CONFLICT_RETRYABLE",
+            title="Conflicto de concurrencia",
+            detail="La operación colisionó con otra transacción simultánea. Reintenta.",
+        )
+
     @app.exception_handler(pg_errors.ForeignKeyViolation)
     async def handle_fk_violation(
         request: Request, exc: pg_errors.ForeignKeyViolation
@@ -138,6 +165,43 @@ def register_exception_handlers(app: FastAPI) -> None:
             detail="La operación viola una regla de integridad de datos.",
         )
 
+    @app.exception_handler(pg_errors.NotNullViolation)
+    async def handle_not_null_violation(
+        request: Request, exc: pg_errors.NotNullViolation
+    ) -> JSONResponse:
+        col = exc.diag.column_name if exc.diag else None
+        logger.warning("NotNullViolation column=%s", col)
+        return _problem_response(
+            request,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="DB_NOT_NULL_VIOLATION",
+            title="Campo obligatorio faltante",
+            detail="Uno de los campos obligatorios no fue informado o es nulo.",
+        )
+
+    @app.exception_handler(pg_errors.DataError)
+    async def handle_data_error(request: Request, exc: pg_errors.DataError) -> JSONResponse:
+        logger.warning("DataError: %s", type(exc).__name__)
+        return _problem_response(
+            request,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="DB_DATA_ERROR",
+            title="Formato o rango de dato inválido",
+            detail="Uno de los valores supera el rango o longitud permitida.",
+        )
+
+    @app.exception_handler(pg_errors.LockNotAvailable)
+    @app.exception_handler(pg_errors.QueryCanceled)
+    async def handle_db_timeout(request: Request, exc: Exception) -> JSONResponse:
+        logger.warning("Timeout en operación de DB: %s", type(exc).__name__)
+        return _problem_response(
+            request,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            code="DATABASE_TIMEOUT",
+            title="Tiempo de espera agotado",
+            detail="La operación demoró más de lo permitido en la base de datos. Reintenta.",
+        )
+
     @app.exception_handler(PoolTimeout)
     @app.exception_handler(OperationalError)
     async def handle_db_unavailable(request: Request, exc: Exception) -> JSONResponse:
@@ -155,7 +219,13 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
-        logger.exception("Excepción no controlada: %s", type(exc).__name__)
+        trace_id = _resolver_trace_id(request)
+        request.state.trace_id = trace_id
+        token = request_id_ctx.set(trace_id)
+        try:
+            logger.exception("Excepción no controlada: %s", type(exc).__name__)
+        finally:
+            request_id_ctx.reset(token)
         return _problem_response(
             request,
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -163,3 +233,4 @@ def register_exception_handlers(app: FastAPI) -> None:
             title="Error interno del servidor",
             detail="Ocurrió un error inesperado. Informa el trace_id al soporte.",
         )
+

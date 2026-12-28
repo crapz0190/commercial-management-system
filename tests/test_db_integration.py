@@ -212,3 +212,78 @@ def test_anular_ids_inexistentes_devuelven_not_found() -> None:
 
     with pytest.raises(NotFoundError):
         compras_service.anular_compra(99999999, "Motivo de prueba", usuario_id=1)
+
+
+def test_migracion_004_columnas_constraints_e_indices() -> None:
+    db_url = os.environ.get("TEST_DATABASE_URL")
+    if not db_url:
+        pytest.skip("TEST_DATABASE_URL no definida")
+
+    columnas_esperadas = {
+        ("ventas", "anulada_por"),
+        ("ventas", "anulada_en"),
+        ("ventas", "motivo_anulacion"),
+        ("compras", "anulada_en"),
+        ("detalle_ventas", "precio_lista_unitario"),
+        ("detalle_ventas", "descuento_medio_pago"),
+        ("pagos_venta", "comision_pct_aplicada"),
+        ("clientes", "activo"),
+        ("movimientos_caja", "estado"),
+        ("movimientos_caja", "anulada_por"),
+        ("movimientos_caja", "anulada_en"),
+        ("movimientos_caja", "motivo_anulacion"),
+        ("movimientos_caja", "comision_pct_aplicada"),
+        ("movimientos_caja", "movimiento_cuenta_id"),
+    }
+    constraints_esperados = {
+        "chk_ventas_estado_anulacion",
+        "chk_compras_estado_anulacion",
+        "chk_detalle_ventas_lista_desc",
+        "chk_pagos_venta_comision_pct",
+        "chk_mov_cuenta_tipo",
+        "chk_mov_caja_estado",
+        "chk_mov_caja_estado_anulacion",
+        "chk_mov_caja_comision_pct",
+        "chk_ajustes_stock_no_cero",
+    }
+    indices_esperados = {
+        "idx_clientes_activo",
+        "idx_mov_cuenta_venta",
+        "idx_mov_caja_estado_fecha",
+        "idx_mov_caja_mov_cuenta",
+        "idx_ajustes_stock_producto_fecha",
+        "idx_historial_precios_compra",
+    }
+
+    with psycopg.connect(db_url) as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+                SELECT table_name, column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                """
+        )
+        columnas_actuales = {(fila[0], fila[1]) for fila in cur.fetchall()}
+
+        cur.execute(
+            """
+                SELECT conname
+                FROM pg_constraint
+                WHERE contype = 'c'
+                  AND connamespace = 'public'::regnamespace
+                """
+        )
+        constraints_actuales = {fila[0] for fila in cur.fetchall()}
+
+        cur.execute(
+            """
+                SELECT indexname
+                FROM pg_indexes
+                WHERE schemaname = 'public'
+                """
+        )
+        indices_actuales = {fila[0] for fila in cur.fetchall()}
+
+    assert columnas_esperadas.issubset(columnas_actuales)
+    assert constraints_esperados.issubset(constraints_actuales)
+    assert indices_esperados.issubset(indices_actuales)

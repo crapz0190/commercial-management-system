@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.dates import hoy_ar
+
 TipoComprobante = Literal["A", "B", "C", "X"]
 _TOLERANCIA_CUADRE = Decimal("0.05")
 
@@ -11,19 +13,34 @@ _TOLERANCIA_CUADRE = Decimal("0.05")
 class ItemCompraInput(BaseModel):
     producto_id: int = Field(..., gt=0)
     cantidad: Decimal = Field(..., gt=0)
-    costo_unitario_facturado: Decimal = Field(..., ge=0)
+    costo_unitario_facturado: Decimal = Field(
+        ...,
+        ge=0,
+        description="Costo unitario neto sin IVA discriminado (convención v1.9.0).",
+    )
 
 
 class CompraCreate(BaseModel):
     proveedor_id: int = Field(..., gt=0)
     tipo_comprobante: TipoComprobante
     numero_comprobante: str = Field(..., min_length=1, max_length=40)
-    fecha_compra: date = Field(default_factory=date.today)
-    subtotal_neto: Decimal = Field(..., ge=0)
+    fecha_compra: date = Field(default_factory=hoy_ar)
+    subtotal_neto: Decimal = Field(
+        ...,
+        ge=0,
+        description="Suma neta de ítems sin IVA discriminado (convención v1.9.0).",
+    )
     descuento_global: Decimal = Field(default=Decimal("0.00"), ge=0)
     percepciones_iva_iibb: Decimal = Field(default=Decimal("0.00"), ge=0)
     impuestos_internos: Decimal = Field(default=Decimal("0.00"), ge=0)
-    total_factura: Decimal = Field(..., ge=0)
+    total_factura: Decimal = Field(
+        ...,
+        ge=0,
+        description=(
+            "Total neto ajustado sin IVA discriminado: "
+            "subtotal_neto - descuento_global + percepciones_iva_iibb + impuestos_internos."
+        ),
+    )
     actualizar_precios_venta: bool = True
     items: list[ItemCompraInput] = Field(..., min_length=1)
 
@@ -40,6 +57,8 @@ class CompraCreate(BaseModel):
         ids = [item.producto_id for item in self.items]
         if len(ids) != len(set(ids)):
             raise ValueError("No repitas el mismo producto_id en items.")
+        if self.descuento_global > self.subtotal_neto:
+            raise ValueError("descuento_global no puede superar subtotal_neto.")
         suma_items = sum(
             (item.cantidad * item.costo_unitario_facturado for item in self.items),
             Decimal("0.00"),
@@ -96,7 +115,7 @@ class CorteDesposteInput(BaseModel):
 
 class LoteDesposteCreate(BaseModel):
     compra_id: int | None = Field(default=None, gt=0)
-    fecha_desposte: date = Field(default_factory=date.today)
+    fecha_desposte: date = Field(default_factory=hoy_ar)
     peso_bruto_factura_kg: Decimal = Field(..., gt=0)
     costo_total_lote: Decimal = Field(..., gt=0)
     cortes: list[CorteDesposteInput] = Field(..., min_length=1)
@@ -163,6 +182,7 @@ class ItemCompraDetalleResponse(BaseModel):
 class CompraDetalleResponse(CompraResumenResponse):
     anulada_por: int | None = None
     anulada_por_username: str | None = None
+    anulada_en: datetime | None = None
     motivo_anulacion: str | None = None
     items: list[ItemCompraDetalleResponse]
 

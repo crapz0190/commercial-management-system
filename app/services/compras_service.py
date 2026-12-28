@@ -46,7 +46,7 @@ def registrar_compra(
     usuario_id: int,
     ip_origen: str | None = None,
 ) -> dict[str, Any]:
-    """Registra una compra fiscal, suma stock y recalcula precios con margen sobre venta."""
+    """Registra una compra (importes netos sin IVA en v1.9.0), suma stock y recalcula precios."""
     settings = get_settings()
 
     try:
@@ -171,6 +171,12 @@ def registrar_compra(
                         f"Compra #{compra_id}",
                     ),
                 )
+
+                productos_db[item.producto_id] = {
+                    **prod,
+                    "costo_unitario_actual": costo_real,
+                    "precio_minorista": nuevo_precio_minorista,
+                }
 
             registrar_auditoria(
                 cur,
@@ -346,6 +352,12 @@ def registrar_lote_desposte(
                 ),
             )
 
+            productos_db[corte.producto_id] = {
+                **prod,
+                "costo_unitario_actual": costo_kg_limpio,
+                "precio_minorista": precio_confirmado,
+            }
+
             cortes_resp.append(
                 {
                     "producto_id": corte.producto_id,
@@ -370,6 +382,7 @@ def registrar_lote_desposte(
             ip_origen=ip_origen,
         )
         return {**lote, "cortes": cortes_resp}
+
 
 def _validar_rango_fechas(fecha_desde: date | None, fecha_hasta: date | None) -> None:
     if fecha_desde is not None and fecha_hasta is not None and fecha_desde > fecha_hasta:
@@ -511,6 +524,7 @@ def obtener_compra_detalle(compra_id: int) -> dict[str, Any]:
                 c.estado,
                 c.anulada_por,
                 ua.username AS anulada_por_username,
+                c.anulada_en,
                 c.motivo_anulacion,
                 c.creado_en
             FROM compras c
@@ -676,6 +690,7 @@ def obtener_lote_desposte_detalle(lote_id: int) -> dict[str, Any]:
         cortes = cur.fetchall()
 
     return {**lote, "cantidad_cortes": len(cortes), "cortes": cortes}
+
 
 def anular_compra(
     compra_id: int,

@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 TipoPromoSoportado = Literal["cantidad_mismo_producto", "descuento_porcentaje"]
+TipoPromo = Literal["cantidad_mismo_producto", "combo_productos", "descuento_porcentaje"]
 
 
 def _limpiar_opcional(valor: str | None) -> str | None:
@@ -55,12 +56,15 @@ class CategoriaUpdate(BaseModel):
         return self
 
 
-class CategoriaResponse(BaseModel):
+class CategoriaPublicResponse(BaseModel):
     id: int
     nombre: str
-    margen_default_pct: Decimal
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class CategoriaAdminResponse(CategoriaPublicResponse):
+    margen_default_pct: Decimal
 
 
 class ProveedorCreate(BaseModel):
@@ -263,13 +267,20 @@ class PromocionUpdate(BaseModel):
             ids = [d.producto_id for d in self.detalles]
             if len(ids) != len(set(ids)):
                 raise ValueError("No se puede repetir el mismo producto en una promoción.")
+        if (
+            self.fecha_inicio is not None
+            and self.fecha_fin is not None
+            and self.fecha_fin <= self.fecha_inicio
+        ):
+            raise ValueError("fecha_fin debe ser posterior a fecha_inicio.")
+
         return self
 
 
 class PromocionResponse(BaseModel):
     id: int
     nombre: str
-    tipo_promo: str
+    tipo_promo: TipoPromo
     precio_promocional_total: Decimal | None = None
     descuento_porcentaje: Decimal | None = None
     solo_efectivo_transferencia: bool

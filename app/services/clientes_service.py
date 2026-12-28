@@ -46,15 +46,17 @@ def listar_clientes(
     elif con_deuda is False:
         condiciones.append(sql.SQL("saldo_actual <= 0"))
     if buscar is not None:
-        patron = f"%{_escapar_like(buscar.strip())}%"
-        condiciones.append(
-            sql.SQL(
-                r"(nombre ILIKE %s ESCAPE '\' "
-                r"OR COALESCE(apodo_referencia, '') ILIKE %s ESCAPE '\' "
-                r"OR COALESCE(telefono, '') ILIKE %s ESCAPE '\')"
+        limpio = buscar.strip()
+        if limpio:
+            patron = f"%{_escapar_like(limpio)}%"
+            condiciones.append(
+                sql.SQL(
+                    r"(nombre ILIKE %s ESCAPE '\' "
+                    r"OR COALESCE(apodo_referencia, '') ILIKE %s ESCAPE '\' "
+                    r"OR COALESCE(telefono, '') ILIKE %s ESCAPE '\')"
+                )
             )
-        )
-        params.extend([patron, patron, patron])
+            params.extend([patron, patron, patron])    
 
     where_sql = (
         sql.SQL("WHERE {}").format(sql.SQL(" AND ").join(condiciones))
@@ -272,6 +274,7 @@ def registrar_abono_cliente(
     *,
     usuario_id: int,
     es_admin: bool = False,
+    incluir_comisiones: bool = False,
     ip_origen: str | None = None,
 ) -> dict[str, Any]:
     """Registra un cobro de fiado/entrega a cuenta e impacta caja con snapshot de comisión."""
@@ -306,7 +309,9 @@ def registrar_abono_cliente(
             """
             SELECT medio_pago, comision_bancaria_pct
             FROM config_medios_pago
-            WHERE medio_pago = %s AND activo = TRUE;
+            WHERE medio_pago = %s 
+                AND activo = TRUE 
+                AND medio_pago NOT IN ('cuenta_corriente', 'saldo_a_favor');
             """,
             (datos.medio_pago,),
         )
@@ -408,7 +413,7 @@ def registrar_abono_cliente(
             ip_origen=ip_origen,
         )
 
-        return {
+        respuesta: dict[str, Any] = {
             "movimiento_cuenta_id": mov_cuenta["id"],
             "movimiento_caja_id": mov_caja["id"],
             "cliente_id": cliente_id,
@@ -417,6 +422,8 @@ def registrar_abono_cliente(
             "monto": monto,
             "saldo_anterior": saldo_prev,
             "saldo_resultante": saldo_nuevo,
-            "comision_pct_aplicada": comision_pct,
             "fecha_hora": mov_cuenta["fecha_hora"],
         }
+        if incluir_comisiones:
+            respuesta["comision_pct_aplicada"] = comision_pct
+        return respuesta

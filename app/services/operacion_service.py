@@ -1,15 +1,14 @@
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
 from psycopg import sql
 
+from app.core.dates import TZ_AR as _TZ_AR
 from app.core.exceptions import AppError, BusinessRuleError, NotFoundError
 from app.core.security import registrar_auditoria
 from app.database import get_db_cursor
 from app.schemas.operacion import AjusteStockCreate
-
-_TZ_AR = timezone(timedelta(hours=-3))
 
 
 def _validar_rango_fechas(fecha_desde: date | None, fecha_hasta: date | None) -> None:

@@ -2,9 +2,16 @@ name: CI Backend
 
 on:
   push:
-    branches: [main, "refactor/**"]
+    branches: [main, "refactor/**", "chore/**"]
   pull_request:
     branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   checks:
@@ -47,6 +54,18 @@ jobs:
       - name: Mypy (tipado estático)
         run: uv run mypy app/ tests/
 
+      - name: Verificar openapi.json sincronizado
+        run: |
+          uv run python -c '
+          import json
+          from pathlib import Path
+          from app.main import app
+
+          actual = json.loads(Path("openapi.json").read_text(encoding="utf-8"))
+          generado = json.loads(json.dumps(app.openapi()))
+          assert actual == generado, "openapi.json desactualizado; regenerarlo antes de pushear"
+          '
+
       - name: Aplicar esquema, migraciones y vistas BI
         run: |
           psql -h localhost -U postgres -d gestion_comercial_test -v ON_ERROR_STOP=1 \
@@ -64,3 +83,6 @@ jobs:
 
       - name: Pytest (unitarios, contratos y DB)
         run: uv run pytest -v
+
+      - name: Verificar build de imagen Docker
+        run: docker build -t polirubro-api:ci .

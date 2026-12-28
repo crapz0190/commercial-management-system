@@ -21,15 +21,15 @@ def _escapar_like(valor: str) -> str:
     return valor.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def listar_categorias() -> list[dict[str, Any]]:
+def listar_categorias(*, incluir_margenes: bool = False) -> list[dict[str, Any]]:
+    cols = (
+        sql.SQL("id, nombre, margen_default_pct")
+        if incluir_margenes
+        else sql.SQL("id, nombre")
+    )
+    query = sql.SQL("SELECT {cols} FROM categorias ORDER BY nombre ASC;").format(cols=cols)
     with get_db_cursor() as cur:
-        cur.execute(
-            """
-            SELECT id, nombre, margen_default_pct
-            FROM categorias
-            ORDER BY nombre ASC;
-            """
-        )
+        cur.execute(query)
         return cur.fetchall()
 
 
@@ -135,13 +135,15 @@ def listar_proveedores(
     if solo_activos:
         condiciones.append(sql.SQL("activo = TRUE"))
     if buscar is not None:
-        patron = f"%{_escapar_like(buscar.strip())}%"
-        condiciones.append(
-            sql.SQL(
-                r"(razon_social ILIKE %s ESCAPE '\' OR COALESCE(cuit, '') ILIKE %s ESCAPE '\')"
+        limpio = buscar.strip()
+        if limpio:
+            patron = f"%{_escapar_like(limpio)}%"
+            condiciones.append(
+                sql.SQL(
+                    r"(razon_social ILIKE %s ESCAPE '\' OR COALESCE(cuit, '') ILIKE %s ESCAPE '\')"
+                )
             )
-        )
-        params.extend([patron, patron])
+            params.extend([patron, patron])
     where_sql = (
         sql.SQL("WHERE {}").format(sql.SQL(" AND ").join(condiciones))
         if condiciones

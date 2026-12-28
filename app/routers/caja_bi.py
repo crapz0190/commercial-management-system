@@ -1,27 +1,41 @@
 from datetime import date
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Query, Request, status
+from fastapi import APIRouter, Path, Query, Request, status
 
 from app.core.dependencies import AdminUser, CurrentUser
+from app.core.openapi import (
+    ADMIN_RESPONSES,
+    AUTH_RESPONSES,
+    BAD_REQUEST_RESPONSE,
+    CONFLICT_RESPONSE,
+    NOT_FOUND_RESPONSE,
+)
 from app.schemas.caja_bi import (
     AperturaCajaRequest,
     ArqueoCierreResponse,
     CierreCajaRequest,
     EstadoMovimientoCaja,
+    EstadoTurnoCaja,
+    MovimientoCajaAdminResponse,
     MovimientoCajaAnularRequest,
     MovimientoCajaCreate,
-    MovimientoCajaResponse,
-    MovimientosCajaListadoResponse,
+    MovimientoCajaPublicResponse,
+    MovimientosCajaAdminListadoResponse,
+    MovimientosCajaPublicListadoResponse,
     ReporteBIResponse,
     TerminalID,
+    TipoMovimientoCaja,
     TurnoActualResponse,
     TurnoCajaResponse,
     TurnosCajaListadoResponse,
 )
 from app.services import caja_bi_service
 
-router = APIRouter(tags=["Caja y Reportes BI"])
+router = APIRouter(
+    tags=["Caja y Reportes BI"],
+    responses=AUTH_RESPONSES,
+)
 
 SlugVistaBI = Literal[
     "resumen-financiero",
@@ -30,13 +44,17 @@ SlugVistaBI = Literal[
     "cuentas-por-cobrar",
     "balance-mensual",
 ]
-TipoMovimientoFiltro = Literal["gasto_operativo", "retiro_dueno", "cobro_fiado"]
+
+
+def _puede_ver_comisiones(user: dict[str, Any]) -> bool:
+    return bool(user["rol"] == "admin" and user["modo_vista"] == "admin")
 
 
 @router.post(
     "/caja/turnos/abrir",
     response_model=TurnoCajaResponse,
     status_code=status.HTTP_201_CREATED,
+    responses=CONFLICT_RESPONSE,
 )
 def abrir_turno_caja(datos: AperturaCajaRequest, request: Request, user: CurrentUser):
     """Abre un turno operativo en PC-1, PC-2 o PC-3."""
@@ -47,7 +65,11 @@ def abrir_turno_caja(datos: AperturaCajaRequest, request: Request, user: Current
     )
 
 
-@router.get("/caja/turnos/actual", response_model=TurnoActualResponse)
+@router.get(
+    "/caja/turnos/actual",
+    response_model=TurnoActualResponse,
+    responses=NOT_FOUND_RESPONSE,
+)
 def obtener_turno_actual(
     user: CurrentUser,
     terminal_id: Annotated[TerminalID | None, Query()] = None,
@@ -64,10 +86,10 @@ def obtener_turno_actual(
 def listar_turnos_caja(
     user: CurrentUser,
     terminal_id: Annotated[TerminalID | None, Query()] = None,
-    estado: Literal["abierta", "cerrada"] | None = Query(default=None),
-    usuario_id: int | None = Query(default=None, gt=0),
-    limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    estado: Annotated[EstadoTurnoCaja | None, Query()] = None,
+    usuario_id: Annotated[int | None, Query(gt=0)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ):
     """Lista turnos paginados (cajero solo ve los propios)."""
     return caja_bi_service.listar_turnos(
@@ -81,9 +103,13 @@ def listar_turnos_caja(
     )
 
 
-@router.post("/caja/turnos/{turno_id}/cerrar", response_model=ArqueoCierreResponse)
+@router.post(
+    "/caja/turnos/{turno_id}/cerrar",
+    response_model=ArqueoCierreResponse,
+    responses={**NOT_FOUND_RESPONSE, **CONFLICT_RESPONSE},
+)
 def cerrar_turno_caja(
-    turno_id: int,
+    turno_id: Annotated[int, Path(gt=0)],
     datos: CierreCajaRequest,
     request: Request,
     user: CurrentUser,
@@ -98,21 +124,26 @@ def cerrar_turno_caja(
     )
 
 
-@router.get("/caja/movimientos", response_model=MovimientosCajaListadoResponse)
+@router.get(
+    "/caja/movimientos",
+    response_model=MovimientosCajaAdminListadoResponse | MovimientosCajaPublicListadoResponse,
+    responses=BAD_REQUEST_RESPONSE,
+)
 def listar_movimientos_caja(
     user: CurrentUser,
-    turno_caja_id: int | None = Query(default=None, gt=0),
-    tipo_movimiento: Annotated[TipoMovimientoFiltro | None, Query()] = None,
+    turno_caja_id: Annotated[int | None, Query(gt=0)] = None,
+    tipo_movimiento: Annotated[TipoMovimientoCaja | None, Query()] = None,
     estado: Annotated[EstadoMovimientoCaja | None, Query()] = None,
     fecha_desde: Annotated[date | None, Query()] = None,
     fecha_hasta: Annotated[date | None, Query()] = None,
-    limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    """Lista movimientos de caja (gastos, retiros y cobros de fiado)."""
+    """Lista movimientos de caja (oculta comisiones fuera de vista admin)."""
     return caja_bi_service.listar_movimientos_caja(
         solicitante_id=user["id"],
         es_admin=user["rol"] == "admin",
+        incluir_comisiones=_puede_ver_comisiones(user),
         turno_caja_id=turno_caja_id,
         tipo_movimiento=tipo_movimiento,
         estado=estado,
@@ -125,8 +156,9 @@ def listar_movimientos_caja(
 
 @router.post(
     "/caja/movimientos",
-    response_model=MovimientoCajaResponse,
+    response_model=MovimientoCajaAdminResponse | MovimientoCajaPublicResponse,
     status_code=status.HTTP_201_CREATED,
+    responses={**BAD_REQUEST_RESPONSE, **NOT_FOUND_RESPONSE},
 )
 def registrar_movimiento_caja(
     datos: MovimientoCajaCreate,
@@ -138,16 +170,18 @@ def registrar_movimiento_caja(
         datos,
         usuario_id=user["id"],
         es_admin=user["rol"] == "admin",
+        incluir_comisiones=_puede_ver_comisiones(user),
         ip_origen=request.client.host if request.client else None,
     )
 
 
 @router.post(
     "/caja/movimientos/{movimiento_id}/anular",
-    response_model=MovimientoCajaResponse,
+    response_model=MovimientoCajaAdminResponse,
+    responses={**ADMIN_RESPONSES, **NOT_FOUND_RESPONSE, **CONFLICT_RESPONSE},
 )
 def anular_movimiento_caja(
-    movimiento_id: int,
+    movimiento_id: Annotated[int, Path(gt=0)],
     datos: MovimientoCajaAnularRequest,
     request: Request,
     admin: AdminUser,
@@ -161,11 +195,15 @@ def anular_movimiento_caja(
     )
 
 
-@router.get("/bi/{slug_vista}", response_model=ReporteBIResponse)
+@router.get(
+    "/bi/{slug_vista}",
+    response_model=ReporteBIResponse,
+    responses={**ADMIN_RESPONSES, **BAD_REQUEST_RESPONSE},
+)
 def obtener_reporte_bi(
     slug_vista: SlugVistaBI,
     _: AdminUser,
-    limite: int = Query(default=100, ge=1, le=500),
+    limite: Annotated[int, Query(ge=1, le=500)] = 100,
 ):
     """Consulta las vistas analíticas SQL del comercio (solo Admin)."""
     return caja_bi_service.consultar_vista_bi(slug_vista, limite=limite)

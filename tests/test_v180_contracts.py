@@ -73,6 +73,9 @@ def test_v180_rutas_sin_token_devuelven_401():
         ("GET", "/caja/turnos"),
         ("GET", "/caja/turnos/actual"),
         ("GET", "/caja/movimientos"),
+        ("POST", "/clientes/1/abonos"),
+        ("POST", "/caja/movimientos"),
+        ("POST", "/caja/movimientos/1/anular"),
     ]
     for method, url in casos:
         resp = client.request(method, url)
@@ -160,3 +163,89 @@ def test_v180_validaciones_pydantic():
 
     with pytest.raises(ValidationError):
         ClienteUpdate(limite_credito=None)
+
+
+@pytest.mark.parametrize("medio_invalido", ["cuenta_corriente", "saldo_a_favor"])
+def test_v180_rechaza_cuenta_corriente_y_saldo_favor_en_caja_y_abonos(
+    medio_invalido: str,
+) -> None:
+    app.dependency_overrides[get_current_user] = lambda: _fake_user("admin")
+    try:
+        client = TestClient(app)
+        resp_caja = client.post(
+            "/caja/movimientos",
+            json={
+                "turno_caja_id": 1,
+                "tipo_movimiento": "gasto_operativo",
+                "descripcion": "Pago no valido",
+                "medio_pago": medio_invalido,
+                "monto": 1000,
+            },
+        )
+        assert resp_caja.status_code == 422
+
+        resp_abono = client.post(
+            "/clientes/1/abonos",
+            json={
+                "turno_caja_id": 1,
+                "medio_pago": medio_invalido,
+                "monto": 1000,
+            },
+        )
+        assert resp_abono.status_code == 422
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_patch_medio_pago_contrato_slug_y_validaciones(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import catalogo_extra_service
+
+    parametros = app.openapi()["paths"]["/medios-pago/{medio_pago}"]["patch"]["parameters"]
+    param_medio = next(p for p in parametros if p["name"] == "medio_pago")
+    assert param_medio["in"] == "path"
+    assert param_medio["schema"]["type"] == "string"
+    assert param_medio["schema"]["pattern"] == r"^[A-Za-z0-9_]{2,20}$"
+
+    client = TestClient(app)
+    assert client.patch("/medios-pago/efectivo", json={"activo": True}).status_code == 401
+
+    capturado: dict[str, object] = {}
+
+    def fake_actualizar(
+        medio_pago: str,
+        datos: object,
+        *,
+        usuario_id: int,
+        ip_origen: str | None = None,
+    ) -> dict[str, object]:
+        capturado["medio_pago"] = medio_pago
+        capturado["usuario_id"] = usuario_id
+        return {
+            "medio_pago": medio_pago.strip().lower(),
+            "descripcion": "Efectivo",
+            "comision_bancaria_pct": Decimal("0.00"),
+            "porcentaje_descuento": Decimal("0.00"),
+            "dias_acreditacion": 0,
+            "permite_promociones": True,
+            "activo": True,
+        }
+
+    monkeypatch.setattr(catalogo_extra_service, "actualizar_medio_pago", fake_actualizar)
+    app.dependency_overrides[get_current_user] = lambda: _fake_user("admin")
+    try:
+        assert client.patch("/medios-pago/a", json={"activo": True}).status_code == 422
+        assert client.patch("/medios-pago/efec-tivo", json={"activo": True}).status_code == 422
+        assert client.patch("/medios-pago/efectivo", json={}).status_code == 422
+        assert client.patch("/medios-pago/efectivo", json={"activo": None}).status_code == 422
+
+        resp = client.patch("/medios-pago/EFECTIVO", json={"activo": True})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert resp.status_code == 200
+    assert capturado == {"medio_pago": "EFECTIVO", "usuario_id": 1}
+    body = resp.json()
+    assert body["medio_pago"] == "efectivo"
+    assert "comision_bancaria_pct" in body
+    assert "dias_acreditacion" in body
+

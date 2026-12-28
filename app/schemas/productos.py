@@ -2,10 +2,30 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 TipoUnidad = Literal["unidad", "kg", "litro"]
 ALICUOTAS_IVA_VALIDAS = (Decimal("0.00"), Decimal("10.50"), Decimal("21.00"))
+_CAMPOS_NO_NULABLES_UPDATE = frozenset(
+    {
+        "nombre",
+        "categoria_id",
+        "alicuota_iva",
+        "margen_objetivo_pct",
+        "precio_minorista",
+        "costo_unitario_actual",
+        "stock_minimo",
+        "aplica_descuento_medio_pago",
+        "activo",
+    }
+)
+
+
+def _normalizar_identificador_opcional(v: object) -> object:
+    if isinstance(v, str):
+        limpio = v.strip()
+        return limpio or None
+    return v
 
 
 class ProductoBase(BaseModel):
@@ -28,6 +48,19 @@ class ProductoBase(BaseModel):
     stock_minimo: Decimal = Field(default=Decimal("0.000"), ge=0)
     aplica_descuento_medio_pago: bool = True
 
+    @field_validator("codigo_barras", "plu_balanza", mode="before")
+    @classmethod
+    def limpiar_identificadores(cls, v: object) -> object:
+        return _normalizar_identificador_opcional(v)
+
+    @field_validator("nombre")
+    @classmethod
+    def limpiar_nombre(cls, v: str) -> str:
+        limpio = v.strip()
+        if len(limpio) < 2:
+            raise ValueError("El nombre debe tener al menos 2 caracteres.")
+        return limpio
+
     @model_validator(mode="after")
     def validar_reglas_producto(self) -> "ProductoBase":
         if not self.codigo_barras and not self.plu_balanza:
@@ -42,7 +75,17 @@ class ProductoCreate(ProductoBase):
 
 
 class ProductoUpdate(BaseModel):
+    codigo_barras: str | None = Field(default=None, max_length=50, examples=["7790001000011"])
+    plu_balanza: str | None = Field(default=None, max_length=10, examples=["0101"])
     nombre: str | None = Field(default=None, min_length=2, max_length=150)
+    categoria_id: int | None = Field(default=None, gt=0)
+    proveedor_id: int | None = Field(default=None, gt=0)
+    alicuota_iva: Decimal | None = None
+    margen_objetivo_pct: Decimal | None = Field(
+        default=None,
+        gt=Decimal("-100"),
+        lt=Decimal("100"),
+    )
     precio_minorista: Decimal | None = Field(default=None, ge=0)
     precio_mayorista: Decimal | None = Field(default=None, ge=0)
     costo_unitario_actual: Decimal | None = Field(default=None, ge=0)
@@ -50,6 +93,31 @@ class ProductoUpdate(BaseModel):
     aplica_descuento_medio_pago: bool | None = None
     activo: bool | None = None
     motivo_cambio: str | None = Field(default="Ajuste manual desde catálogo", max_length=100)
+
+    @field_validator("codigo_barras", "plu_balanza", mode="before")
+    @classmethod
+    def limpiar_identificadores(cls, v: object) -> object:
+        return _normalizar_identificador_opcional(v)
+
+    @field_validator("nombre")
+    @classmethod
+    def limpiar_nombre(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        limpio = v.strip()
+        if len(limpio) < 2:
+            raise ValueError("El nombre debe tener al menos 2 caracteres.")
+        return limpio
+
+    @model_validator(mode="after")
+    def validar_campos_update(self) -> "ProductoUpdate":
+        enviados = self.model_fields_set
+        for campo in _CAMPOS_NO_NULABLES_UPDATE:
+            if campo in enviados and getattr(self, campo) is None:
+                raise ValueError(f"El campo '{campo}' no puede ser null.")
+        if "alicuota_iva" in enviados and self.alicuota_iva not in ALICUOTAS_IVA_VALIDAS:
+            raise ValueError("La alícuota de IVA debe ser 0.00, 10.50 o 21.00.")
+        return self
 
 
 class ProductoPublicResponse(BaseModel):

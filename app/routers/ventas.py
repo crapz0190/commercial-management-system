@@ -6,6 +6,13 @@ from fastapi import APIRouter, Header, Path, Query, Request, Response, status
 
 from app.core.dependencies import AdminUser, CurrentUser
 from app.core.exceptions import BusinessRuleError
+from app.core.openapi import (
+    ADMIN_RESPONSES,
+    AUTH_RESPONSES,
+    BAD_REQUEST_RESPONSE,
+    CONFLICT_RESPONSE,
+    NOT_FOUND_RESPONSE,
+)
 from app.schemas.ventas import (
     EstadoVenta,
     VentaAnularRequest,
@@ -18,7 +25,11 @@ from app.schemas.ventas import (
 )
 from app.services import ventas_service
 
-router = APIRouter(prefix="/ventas", tags=["Ventas y Caja"])
+router = APIRouter(
+    prefix="/ventas",
+    tags=["Ventas y Caja"],
+    responses=AUTH_RESPONSES,
+)
 
 _SAFE_IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9._-]{8,128}$")
 
@@ -27,7 +38,7 @@ def _puede_ver_costos(user: dict[str, Any]) -> bool:
     return bool(user["rol"] == "admin" and user["modo_vista"] == "admin")
 
 
-@router.get("", response_model=VentasPageResponse)
+@router.get("", response_model=VentasPageResponse, responses=BAD_REQUEST_RESPONSE)
 def listar_ventas(
     user: CurrentUser,
     turno_caja_id: Annotated[int | None, Query(gt=0)] = None,
@@ -63,12 +74,13 @@ def listar_ventas(
 @router.get(
     "/{venta_id}",
     response_model=VentaDetalleAdminResponse | VentaDetallePublicResponse,
+    responses=NOT_FOUND_RESPONSE,
 )
 def obtener_venta(
     venta_id: Annotated[int, Path(gt=0)],
     user: CurrentUser,
 ):
-    """Obtiene cabecera, ítems y pagos de una venta (oculta costo_historico en vista cajero)."""
+    """Obtiene cabecera, ítems y pagos de una venta (oculta costos y comisiones en vista cajero)."""
     return ventas_service.obtener_venta_detalle(
         venta_id,
         solicitante_id=user["id"],
@@ -77,19 +89,49 @@ def obtener_venta(
     )
 
 
-@router.post("", response_model=VentaResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=VentaResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        201: {
+            "headers": {
+                "X-Idempotent-Replay": {
+                    "description": (
+                        "Presente con valor 'true' cuando la respuesta proviene de un "
+                        "reintento idempotente ya registrado."
+                    ),
+                    "schema": {"type": "string", "enum": ["true"]},
+                }
+            }
+        },
+        **BAD_REQUEST_RESPONSE,
+        **NOT_FOUND_RESPONSE,
+        **CONFLICT_RESPONSE,
+    },
+)
 def crear_venta(
     datos: VentaCreate,
     request: Request,
     response: Response,
     user: CurrentUser,
-    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    idempotency_key: Annotated[
+        str | None,
+        Header(
+            alias="Idempotency-Key",
+            description=(
+                "Clave opcional de idempotencia por usuario "
+                "(8 a 128 caracteres [A-Za-z0-9._-])."
+            ),
+            examples=["venta-pc1-20261227-0001"],
+        ),
+    ] = None,
 ):
     """Registra una venta concurrente con soporte opcional de Idempotency-Key."""
     clave_limpia: str | None = None
     if idempotency_key is not None:
         clave_limpia = idempotency_key.strip()
-        if not _SAFE_IDEMPOTENCY_KEY.match(clave_limpia):
+        if not _SAFE_IDEMPOTENCY_KEY.fullmatch(clave_limpia):
             raise BusinessRuleError(
                 "Idempotency-Key inválida: usa entre 8 y 128 caracteres [A-Za-z0-9._-].",
                 code="INVALID_IDEMPOTENCY_KEY",
@@ -107,7 +149,11 @@ def crear_venta(
     return resultado
 
 
-@router.post("/{venta_id}/anular", response_model=VentaAnularResponse)
+@router.post(
+    "/{venta_id}/anular",
+    response_model=VentaAnularResponse,
+    responses={**ADMIN_RESPONSES, **NOT_FOUND_RESPONSE, **CONFLICT_RESPONSE},
+)
 def anular_venta(
     venta_id: Annotated[int, Path(gt=0)],
     datos: VentaAnularRequest,

@@ -48,6 +48,8 @@ def get_current_user(
         )
 
     modo_vista = payload.get("modo_vista", user["rol"])
+    if not isinstance(modo_vista, str) or modo_vista not in ("admin", "cajero"):
+        raise UnauthorizedError("Token inválido o expirado.", code="AUTH_TOKEN_INVALID")
     if user["rol"] != "admin":
         modo_vista = user["rol"]
     user["modo_vista"] = modo_vista
@@ -61,6 +63,11 @@ def require_admin(
         raise ForbiddenError(
             "Acción restringida exclusivamente a Administradores.",
             code="ADMIN_REQUIRED",
+        )
+    if current_user["modo_vista"] != "admin":
+        raise ForbiddenError(
+            "Cambiá a modo vista admin para acceder a esta operación.",
+            code="ADMIN_VIEW_REQUIRED",
         )
     return current_user
 
