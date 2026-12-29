@@ -1531,6 +1531,93 @@
         }
       }
     },
+    "/ventas/cotizar": {
+      "post": {
+        "tags": [
+          "Ventas y Caja"
+        ],
+        "summary": "Cotizar Venta",
+        "description": "Cotiza ítems, promociones y descuentos por medio de pago sin modificar stock.",
+        "operationId": "cotizar_venta_ventas_cotizar_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VentaCotizarRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VentaCotizacionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario inactivo o permisos insuficientes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/ventas/{venta_id}/anular": {
       "post": {
         "tags": [
@@ -7386,6 +7473,96 @@
         ],
         "title": "LecturaEscaneoPublicResponse"
       },
+      "LineaCotizacionResponse": {
+        "properties": {
+          "producto_id": {
+            "type": "integer",
+            "title": "Producto Id"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "cantidad": {
+            "type": "string",
+            "title": "Cantidad"
+          },
+          "precio_lista_unitario": {
+            "type": "string",
+            "title": "Precio Lista Unitario"
+          },
+          "precio_unitario_aplicado": {
+            "type": "string",
+            "title": "Precio Unitario Aplicado"
+          },
+          "subtotal_lista": {
+            "type": "string",
+            "title": "Subtotal Lista"
+          },
+          "promocion_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promocion Id"
+          },
+          "promocion_nombre": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promocion Nombre"
+          },
+          "descuento_promocion_aplicado": {
+            "type": "string",
+            "title": "Descuento Promocion Aplicado",
+            "default": "0.00"
+          },
+          "descuento_medio_pago_aplicado": {
+            "type": "string",
+            "title": "Descuento Medio Pago Aplicado",
+            "default": "0.00"
+          },
+          "subtotal": {
+            "type": "string",
+            "title": "Subtotal"
+          },
+          "aplica_descuento_medio_pago": {
+            "type": "boolean",
+            "title": "Aplica Descuento Medio Pago"
+          },
+          "stock_disponible": {
+            "type": "string",
+            "title": "Stock Disponible"
+          },
+          "stock_suficiente": {
+            "type": "boolean",
+            "title": "Stock Suficiente"
+          }
+        },
+        "type": "object",
+        "required": [
+          "producto_id",
+          "nombre",
+          "cantidad",
+          "precio_lista_unitario",
+          "precio_unitario_aplicado",
+          "subtotal_lista",
+          "subtotal",
+          "aplica_descuento_medio_pago",
+          "stock_disponible",
+          "stock_suficiente"
+        ],
+        "title": "LineaCotizacionResponse"
+      },
       "LineaVentaDetalleAdminResponse": {
         "properties": {
           "id": {
@@ -8959,6 +9136,80 @@
           "creado_en"
         ],
         "title": "OperadorResponse"
+      },
+      "PagoCotizacionInput": {
+        "properties": {
+          "medio_pago": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 2,
+            "title": "Medio Pago",
+            "examples": [
+              "efectivo",
+              "debito",
+              "transferencia"
+            ]
+          },
+          "monto": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monto"
+          }
+        },
+        "type": "object",
+        "required": [
+          "medio_pago"
+        ],
+        "title": "PagoCotizacionInput"
+      },
+      "PagoCotizacionResponse": {
+        "properties": {
+          "medio_pago": {
+            "type": "string",
+            "title": "Medio Pago"
+          },
+          "porcentaje_descuento": {
+            "type": "string",
+            "title": "Porcentaje Descuento"
+          },
+          "permite_promociones": {
+            "type": "boolean",
+            "title": "Permite Promociones"
+          },
+          "monto": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monto"
+          },
+          "descuento_aplicado": {
+            "type": "string",
+            "title": "Descuento Aplicado",
+            "default": "0.00"
+          }
+        },
+        "type": "object",
+        "required": [
+          "medio_pago",
+          "porcentaje_descuento",
+          "permite_promociones"
+        ],
+        "title": "PagoCotizacionResponse"
       },
       "PagoVentaDetalleAdminResponse": {
         "properties": {
@@ -10623,6 +10874,127 @@
           "anulada_por"
         ],
         "title": "VentaAnularResponse"
+      },
+      "VentaCotizacionResponse": {
+        "properties": {
+          "tipo_precio": {
+            "type": "string",
+            "enum": [
+              "minorista",
+              "mayorista"
+            ],
+            "title": "Tipo Precio"
+          },
+          "subtotal_lista": {
+            "type": "string",
+            "title": "Subtotal Lista"
+          },
+          "descuento_promociones": {
+            "type": "string",
+            "title": "Descuento Promociones"
+          },
+          "descuento_medio_pago": {
+            "type": "string",
+            "title": "Descuento Medio Pago"
+          },
+          "descuento_total": {
+            "type": "string",
+            "title": "Descuento Total"
+          },
+          "total_venta": {
+            "type": "string",
+            "title": "Total Venta"
+          },
+          "suma_pagos": {
+            "type": "string",
+            "title": "Suma Pagos"
+          },
+          "diferencia_pagos": {
+            "type": "string",
+            "title": "Diferencia Pagos"
+          },
+          "permite_promociones": {
+            "type": "boolean",
+            "title": "Permite Promociones"
+          },
+          "requiere_montos_pago_mixto": {
+            "type": "boolean",
+            "title": "Requiere Montos Pago Mixto",
+            "default": false
+          },
+          "montos_exceden_total": {
+            "type": "boolean",
+            "title": "Montos Exceden Total",
+            "default": false
+          },
+          "tiene_stock_insuficiente": {
+            "type": "boolean",
+            "title": "Tiene Stock Insuficiente",
+            "default": false
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LineaCotizacionResponse"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "pagos": {
+            "items": {
+              "$ref": "#/components/schemas/PagoCotizacionResponse"
+            },
+            "type": "array",
+            "title": "Pagos"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tipo_precio",
+          "subtotal_lista",
+          "descuento_promociones",
+          "descuento_medio_pago",
+          "descuento_total",
+          "total_venta",
+          "suma_pagos",
+          "diferencia_pagos",
+          "permite_promociones",
+          "items",
+          "pagos"
+        ],
+        "title": "VentaCotizacionResponse"
+      },
+      "VentaCotizarRequest": {
+        "properties": {
+          "tipo_precio": {
+            "type": "string",
+            "enum": [
+              "minorista",
+              "mayorista"
+            ],
+            "title": "Tipo Precio",
+            "default": "minorista"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ItemVentaInput"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Items"
+          },
+          "pagos": {
+            "items": {
+              "$ref": "#/components/schemas/PagoCotizacionInput"
+            },
+            "type": "array",
+            "title": "Pagos"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "VentaCotizarRequest"
       },
       "VentaCreate": {
         "properties": {
