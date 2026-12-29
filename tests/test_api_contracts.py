@@ -963,3 +963,65 @@ def test_filtrado_por_rol_y_modo_vista_cajero_completo(monkeypatch) -> None:
     assert "margen_default_pct" not in queries_vistas[0]
     assert "margen_default_pct" in queries_vistas[1]
 
+
+def test_cotizar_venta_contrato_http_auth_y_validacion(monkeypatch) -> None:
+    from decimal import Decimal
+
+    from app.core.dependencies import get_current_user
+    from app.services import ventas_service
+
+    assert "post" in app.openapi()["paths"]["/ventas/cotizar"]
+
+    resp_401 = client.post(
+        "/ventas/cotizar",
+        json={"items": [{"producto_id": 1, "cantidad": "1"}]},
+    )
+    assert resp_401.status_code == 401
+    assert resp_401.json()["code"] == "AUTH_TOKEN_MISSING"
+
+    def fake_cotizar(datos: object) -> dict[str, object]:
+        return {
+            "tipo_precio": "minorista",
+            "subtotal_lista": Decimal("1000.00"),
+            "descuento_promociones": Decimal("0.00"),
+            "descuento_medio_pago": Decimal("100.00"),
+            "descuento_total": Decimal("100.00"),
+            "total_venta": Decimal("900.00"),
+            "suma_pagos": Decimal("0.00"),
+            "diferencia_pagos": Decimal("-900.00"),
+            "permite_promociones": True,
+            "requiere_montos_pago_mixto": False,
+            "montos_exceden_total": False,
+            "tiene_stock_insuficiente": False,
+            "items": [],
+            "pagos": [],
+        }
+
+    monkeypatch.setattr(ventas_service, "cotizar_venta", fake_cotizar)
+    app.dependency_overrides[get_current_user] = lambda: {
+        "id": 2,
+        "rol": "cajero",
+        "modo_vista": "cajero",
+    }
+    try:
+        resp_422 = client.post("/ventas/cotizar", json={"items": []})
+        assert resp_422.status_code == 422
+        assert resp_422.headers["content-type"].startswith("application/problem+json")
+        assert resp_422.json()["code"] == "VALIDATION_ERROR"
+
+        resp_200 = client.post(
+            "/ventas/cotizar",
+            json={
+                "items": [{"producto_id": 1, "cantidad": "1"}],
+                "pagos": [{"medio_pago": "efectivo"}],
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert resp_200.status_code == 200
+    body = resp_200.json()
+    assert Decimal(str(body["total_venta"])) == Decimal("900.00")
+    assert body["permite_promociones"] is True
+
+

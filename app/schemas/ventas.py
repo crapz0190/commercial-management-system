@@ -14,15 +14,13 @@ class ItemVentaInput(BaseModel):
     cantidad: Decimal = Field(..., gt=0, description="Unidades o kilogramos")
 
 
-class PagoVentaInput(BaseModel):
+class _PagoBaseInput(BaseModel):
     medio_pago: str = Field(
         ...,
         min_length=2,
         max_length=20,
         examples=["efectivo", "debito", "transferencia"],
     )
-    monto: Decimal = Field(..., gt=0)
-    referencia_posnet: str | None = Field(default=None, max_length=50)
 
     @field_validator("medio_pago")
     @classmethod
@@ -33,6 +31,15 @@ class PagoVentaInput(BaseModel):
                 "El medio_pago debe usar 2-20 caracteres en minúscula [a-z0-9_]."
             )
         return limpio
+
+
+class PagoVentaInput(_PagoBaseInput):
+    monto: Decimal = Field(..., gt=0)
+    referencia_posnet: str | None = Field(default=None, max_length=50)
+
+
+class PagoCotizacionInput(_PagoBaseInput):
+    monto: Decimal | None = Field(default=None, gt=0)
 
 
 class VentaCreate(BaseModel):
@@ -52,6 +59,12 @@ class VentaCreate(BaseModel):
                 "Debe especificar cliente_id para pagos con cuenta_corriente o saldo_a_favor."
             )
         return self
+
+
+class VentaCotizarRequest(BaseModel):
+    tipo_precio: TipoPrecio = "minorista"
+    items: list[ItemVentaInput] = Field(..., min_length=1)
+    pagos: list[PagoCotizacionInput] = Field(default_factory=list)
 
 
 class LineaVentaResponse(BaseModel):
@@ -78,6 +91,49 @@ class VentaResponse(BaseModel):
     items: list[LineaVentaResponse]
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class LineaCotizacionResponse(BaseModel):
+    producto_id: int
+    nombre: str
+    cantidad: Decimal
+    precio_lista_unitario: Decimal
+    precio_unitario_aplicado: Decimal
+    subtotal_lista: Decimal
+    promocion_id: int | None = None
+    promocion_nombre: str | None = None
+    descuento_promocion_aplicado: Decimal = Decimal("0.00")
+    descuento_medio_pago_aplicado: Decimal = Decimal("0.00")
+    subtotal: Decimal
+    aplica_descuento_medio_pago: bool
+    stock_disponible: Decimal
+    stock_suficiente: bool
+
+
+class PagoCotizacionResponse(BaseModel):
+    medio_pago: str
+    porcentaje_descuento: Decimal
+    permite_promociones: bool
+    monto: Decimal | None = None
+    descuento_aplicado: Decimal = Decimal("0.00")
+
+
+class VentaCotizacionResponse(BaseModel):
+    tipo_precio: TipoPrecio
+    subtotal_lista: Decimal
+    descuento_promociones: Decimal
+    descuento_medio_pago: Decimal
+    descuento_total: Decimal
+    total_venta: Decimal
+    suma_pagos: Decimal
+    diferencia_pagos: Decimal
+    permite_promociones: bool
+    requiere_montos_pago_mixto: bool = False
+    montos_exceden_total: bool = False
+    tiene_stock_insuficiente: bool = False
+    items: list[LineaCotizacionResponse]
+    pagos: list[PagoCotizacionResponse]
+
 
 EstadoVenta = Literal["completada", "anulada"]
 
@@ -163,6 +219,7 @@ class VentaDetallePublicResponse(_VentaDetalleBase):
 class VentaDetalleAdminResponse(_VentaDetalleBase):
     items: list[LineaVentaDetalleAdminResponse]
     pagos: list[PagoVentaDetalleAdminResponse]
+
 
 class VentaAnularRequest(BaseModel):
     motivo: str = Field(..., min_length=5, max_length=250)
