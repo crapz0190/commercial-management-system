@@ -17,6 +17,8 @@ from app.schemas.ventas import (
     EstadoVenta,
     VentaAnularRequest,
     VentaAnularResponse,
+    VentaCotizacionResponse,
+    VentaCotizarRequest,
     VentaCreate,
     VentaDetalleAdminResponse,
     VentaDetallePublicResponse,
@@ -147,6 +149,19 @@ def crear_venta(
     if replayed:
         response.headers["X-Idempotent-Replay"] = "true"
     return resultado
+
+
+@router.post(
+    "/cotizar",
+    response_model=VentaCotizacionResponse,
+    responses={**BAD_REQUEST_RESPONSE, **NOT_FOUND_RESPONSE},
+)
+def cotizar_venta(
+    datos: VentaCotizarRequest,
+    _user: CurrentUser,
+):
+    """Cotiza ítems, promociones y descuentos por medio de pago sin modificar stock."""
+    return ventas_service.cotizar_venta(datos)
 
 
 @router.post(

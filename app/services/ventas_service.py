@@ -1,5 +1,6 @@
 import hashlib
 import json
+from collections.abc import Sequence
 from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
@@ -19,9 +20,23 @@ from app.core.security import registrar_auditoria
 from app.database import get_db_cursor
 from app.schemas.ventas import (
     ItemVentaInput,
+    PagoCotizacionInput,
     PagoVentaInput,
+    VentaCotizarRequest,
     VentaCreate,
     VentaResponse,
+)
+
+_INTERNAL_LINE_KEYS = frozenset(
+    {
+        "costo_historico",
+        "aplica_mp",
+        "subtotal_lista",
+        "promocion_nombre",
+        "descuento_promocion_aplicado",
+        "stock_disponible",
+        "stock_suficiente",
+    }
 )
 
 
@@ -40,9 +55,11 @@ def _q2(valor: Decimal) -> Decimal:
 
 def _cargar_configs_medios_pago(
     cur: psycopg.Cursor[dict[str, Any]],
-    pagos: list[PagoVentaInput],
+    pagos: Sequence[PagoVentaInput | PagoCotizacionInput],
 ) -> tuple[dict[str, dict[str, Any]], bool]:
     medios = sorted({p.medio_pago for p in pagos})
+    if not medios:
+        return {}, True
     cur.execute(
         """
         SELECT medio_pago, porcentaje_descuento, comision_bancaria_pct, permite_promociones
@@ -133,6 +150,232 @@ def _distribuir_descuento_en_lineas(
         ln["precio_unitario_aplicado"] = _q2(ln["subtotal"] / ln["cantidad"])
 
 
+def _cargar_promociones_por_producto(
+    cur: psycopg.Cursor[dict[str, Any]],
+    ids_productos: list[int],
+) -> dict[int, list[dict[str, Any]]]:
+    promos_por_prod: dict[int, list[dict[str, Any]]] = {}
+    cur.execute(
+        """
+        SELECT p.id AS promocion_id, p.nombre AS promocion_nombre,
+               p.tipo_promo, dp.producto_id, dp.cantidad_requerida,
+               p.precio_promocional_total, p.descuento_porcentaje
+        FROM promociones p
+        JOIN detalle_promociones dp ON dp.promocion_id = p.id
+        WHERE p.activa = TRUE
+          AND p.tipo_promo IN ('cantidad_mismo_producto', 'descuento_porcentaje')
+          AND dp.producto_id = ANY(%s)
+          AND p.fecha_inicio <= NOW()
+          AND (p.fecha_fin IS NULL OR p.fecha_fin >= NOW());
+        """,
+        (ids_productos,),
+    )
+    for row in cur.fetchall():
+        promos_por_prod.setdefault(row["producto_id"], []).append(row)
+    return promos_por_prod
+
+
+def _calcular_lineas_y_descuentos(
+    *,
+    items_agrupados: list[tuple[int, Decimal]],
+    tipo_precio: str,
+    productos_db: dict[int, dict[str, Any]],
+    promos_por_prod: dict[int, list[dict[str, Any]]],
+    pagos: Sequence[PagoVentaInput | PagoCotizacionInput],
+    configs_mp: dict[str, dict[str, Any]],
+    permite_promos: bool,
+    validar_stock: bool,
+    modo_cotizacion: bool,
+) -> dict[str, Any]:
+    montos = [p.monto if p.monto is not None else Decimal("0.00") for p in pagos]
+    suma_pagos = _q2(sum(montos, Decimal("0.00")))
+    tasas_distintas = {
+        Decimal(configs_mp[p.medio_pago]["porcentaje_descuento"]) for p in pagos
+    }
+
+    if not tasas_distintas:
+        tasa_unica: Decimal | None = Decimal("0.00")
+    elif len(tasas_distintas) == 1:
+        tasa_unica = next(iter(tasas_distintas))
+    else:
+        tasa_unica = None
+
+    requiere_montos_mixto = (
+        modo_cotizacion and tasa_unica is None and any(p.monto is None for p in pagos)
+    )
+    if tasa_unica is not None:
+        pct_ref_promo = tasa_unica
+    elif requiere_montos_mixto or suma_pagos <= 0:
+        pct_ref_promo = Decimal("0.00")
+    else:
+        pct_ref_promo = (
+            sum(
+                (m * Decimal(configs_mp[p.medio_pago]["porcentaje_descuento"]))
+                for p, m in zip(pagos, montos, strict=True)
+            )
+            / suma_pagos
+        )
+
+    lineas: list[dict[str, Any]] = []
+    for prod_id, cantidad in items_agrupados:
+        prod = productos_db.get(prod_id)
+        if not prod or not prod["activo"]:
+            raise NotFoundError(
+                f"Producto id={prod_id} no encontrado o inactivo.",
+                code="PRODUCT_NOT_FOUND",
+            )
+
+        stock_disp = Decimal(prod["stock_actual"])
+        stock_ok = stock_disp >= cantidad
+        if validar_stock and not stock_ok:
+            raise BusinessRuleError(
+                f"Stock insuficiente para '{prod['nombre']}'. "
+                f"Disponible: {prod['stock_actual']}, solicitado: {cantidad}.",
+                code="INSUFFICIENT_STOCK",
+            )
+
+        precio_lista = Decimal(
+            prod["precio_mayorista"]
+            if tipo_precio == "mayorista" and prod["precio_mayorista"] is not None
+            else prod["precio_minorista"]
+        )
+        subtotal_lista = _q2(precio_lista * cantidad)
+        aplica_mp = bool(prod["aplica_descuento_medio_pago"])
+
+        subtotal_con_mp_ref = subtotal_lista
+        desc_mp_linea = Decimal("0.00")
+        if tasa_unica is not None and aplica_mp and tasa_unica > 0:
+            desc_mp_linea = _q2(subtotal_lista * (tasa_unica / Decimal("100")))
+            subtotal_con_mp_ref = subtotal_lista - desc_mp_linea
+        elif tasa_unica is None and aplica_mp and pct_ref_promo > 0:
+            subtotal_con_mp_ref = subtotal_lista - _q2(
+                subtotal_lista * (pct_ref_promo / Decimal("100"))
+            )
+
+        promo_id: int | None = None
+        promo_nombre: str | None = None
+        subtotal_linea = subtotal_lista
+        desc_promo_linea = Decimal("0.00")
+        if permite_promos:
+            cand_id, cand_sub = _calcular_mejor_promo(
+                promos_por_prod.get(prod_id, []),
+                cantidad,
+                precio_lista,
+                subtotal_lista,
+            )
+            if cand_id is not None and cand_sub <= subtotal_con_mp_ref:
+                promo_id = cand_id
+                subtotal_linea = cand_sub
+                desc_mp_linea = Decimal("0.00")
+                desc_promo_linea = _q2(subtotal_lista - cand_sub)
+                promo_nombre = next(
+                    (
+                        pr["promocion_nombre"]
+                        for pr in promos_por_prod.get(prod_id, [])
+                        if int(pr["promocion_id"]) == cand_id
+                    ),
+                    None,
+                )
+
+        if tasa_unica is not None and promo_id is None:
+            subtotal_linea = _q2(subtotal_lista - desc_mp_linea)
+
+        lineas.append(
+            {
+                "producto_id": prod["id"],
+                "nombre": prod["nombre"],
+                "cantidad": cantidad,
+                "precio_lista_unitario": _q2(precio_lista),
+                "precio_unitario_aplicado": _q2(subtotal_linea / cantidad),
+                "subtotal_lista": subtotal_lista,
+                "costo_historico": _q2(Decimal(prod["costo_unitario_actual"])),
+                "promocion_id": promo_id,
+                "promocion_nombre": promo_nombre,
+                "descuento_promocion_aplicado": desc_promo_linea,
+                "descuento_medio_pago_aplicado": desc_mp_linea,
+                "subtotal": subtotal_linea,
+                "aplica_mp": aplica_mp,
+                "stock_disponible": stock_disp,
+                "stock_suficiente": stock_ok,
+            }
+        )
+
+    descuentos_por_pago: list[Decimal] = []
+    montos_exceden_total = False
+
+    if tasa_unica is not None:
+        descuento_total = _q2(
+            sum((ln["descuento_medio_pago_aplicado"] for ln in lineas), Decimal("0.00"))
+        )
+        restante_desc = descuento_total
+        for idx, monto in enumerate(montos):
+            if idx == len(montos) - 1:
+                desc_p = restante_desc
+            else:
+                desc_p = (
+                    _q2(descuento_total * (monto / suma_pagos))
+                    if suma_pagos > 0
+                    else Decimal("0.00")
+                )
+                restante_desc -= desc_p
+            descuentos_por_pago.append(desc_p)
+        total_venta = _q2(sum((ln["subtotal"] for ln in lineas), Decimal("0.00")))
+    elif requiere_montos_mixto:
+        descuentos_por_pago = [Decimal("0.00")] * len(pagos)
+        descuento_total = Decimal("0.00")
+        total_venta = _q2(sum((ln["subtotal"] for ln in lineas), Decimal("0.00")))
+    else:
+        total_sin_desc = sum((ln["subtotal"] for ln in lineas), Decimal("0.00"))
+        base_elegible = sum(
+            (ln["subtotal"] for ln in lineas if ln["aplica_mp"] and ln["promocion_id"] is None),
+            Decimal("0.00"),
+        )
+        ratio_elegible = (
+            base_elegible / total_sin_desc if total_sin_desc > 0 else Decimal("0")
+        )
+        for pago, monto in zip(pagos, montos, strict=True):
+            d_p = Decimal(configs_mp[pago.medio_pago]["porcentaje_descuento"]) / Decimal("100")
+            d_eff = d_p * ratio_elegible
+            if d_eff >= Decimal("1"):
+                raise BusinessRuleError(
+                    "Descuento del 100% no soportado en pagos mixtos.",
+                    code="INVALID_MIXED_DISCOUNT",
+                )
+            desc_p = (
+                _q2(monto * d_eff / (Decimal("1") - d_eff))
+                if d_eff > 0
+                else Decimal("0.00")
+            )
+            descuentos_por_pago.append(desc_p)
+        descuento_total = _q2(sum(descuentos_por_pago, Decimal("0.00")))
+        if modo_cotizacion and descuento_total > base_elegible:
+            montos_exceden_total = True
+            descuento_total = Decimal("0.00")
+            descuentos_por_pago = [Decimal("0.00")] * len(pagos)
+            total_venta = _q2(total_sin_desc)
+        else:
+            total_venta = _q2(total_sin_desc - descuento_total)
+            _distribuir_descuento_en_lineas(lineas, descuento_total)
+
+    subtotal_lista_total = _q2(
+        sum((ln["subtotal_lista"] for ln in lineas), Decimal("0.00"))
+    )
+    descuento_promociones = _q2(
+        sum((ln["descuento_promocion_aplicado"] for ln in lineas), Decimal("0.00"))
+    )
+    return {
+        "lineas": lineas,
+        "descuentos_por_pago": descuentos_por_pago,
+        "subtotal_lista": subtotal_lista_total,
+        "descuento_promociones": descuento_promociones,
+        "descuento_medio_pago": descuento_total,
+        "total_venta": total_venta,
+        "suma_pagos": suma_pagos,
+        "requiere_montos_pago_mixto": requiere_montos_mixto,
+        "montos_exceden_total": montos_exceden_total,
+    }
+
+
 def registrar_venta(
     datos: VentaCreate,
     usuario_id: int,
@@ -211,10 +454,6 @@ def registrar_venta(
 
         # 2. Leer reglas de medios de pago
         configs_mp, permite_promos = _cargar_configs_medios_pago(cur, datos.pagos)
-        tasas_distintas = {
-            Decimal(configs_mp[p.medio_pago]["porcentaje_descuento"]) for p in datos.pagos
-        }
-        suma_pagos = _q2(sum((p.monto for p in datos.pagos), Decimal("0.00")))
 
         # 3. Bloquear productos ordenados por ID (evita deadlocks)
         ids_productos = sorted(prod_id for prod_id, _ in items_agrupados)
@@ -232,150 +471,29 @@ def registrar_venta(
         productos_db = {row["id"]: row for row in cur.fetchall()}
 
         # 4. Cargar promociones activas soportadas
-        promos_por_prod: dict[int, list[dict[str, Any]]] = {}
-        if permite_promos:
-            cur.execute(
-                """
-                SELECT p.id AS promocion_id, p.tipo_promo, dp.producto_id,
-                       dp.cantidad_requerida, p.precio_promocional_total,
-                       p.descuento_porcentaje
-                FROM promociones p
-                JOIN detalle_promociones dp ON dp.promocion_id = p.id
-                WHERE p.activa = TRUE
-                  AND p.tipo_promo IN ('cantidad_mismo_producto', 'descuento_porcentaje')
-                  AND dp.producto_id = ANY(%s)
-                  AND p.fecha_inicio <= NOW()
-                  AND (p.fecha_fin IS NULL OR p.fecha_fin >= NOW());
-                """,
-                (ids_productos,),
-            )
-            for row in cur.fetchall():
-                promos_por_prod.setdefault(row["producto_id"], []).append(row)
-
-        # 5. Calcular líneas
-        tasa_unica = next(iter(tasas_distintas)) if len(tasas_distintas) == 1 else None
-        pct_pond_promo = (
-            sum(
-                (p.monto * Decimal(configs_mp[p.medio_pago]["porcentaje_descuento"]))
-                for p in datos.pagos
-            )
-            / suma_pagos
-            if suma_pagos > 0
-            else Decimal("0.00")
+        promos_por_prod = (
+            _cargar_promociones_por_producto(cur, ids_productos)
+            if permite_promos
+            else {}
         )
-        pct_ref_promo = tasa_unica if tasa_unica is not None else pct_pond_promo
 
-        lineas: list[dict[str, Any]] = []
-        for prod_id, cantidad in items_agrupados:
-            prod = productos_db.get(prod_id)
-            if not prod or not prod["activo"]:
-                raise NotFoundError(
-                    f"Producto id={prod_id} no encontrado o inactivo.",
-                    code="PRODUCT_NOT_FOUND",
-                )
-
-            if Decimal(prod["stock_actual"]) < cantidad:
-                raise BusinessRuleError(
-                    f"Stock insuficiente para '{prod['nombre']}'. "
-                    f"Disponible: {prod['stock_actual']}, solicitado: {cantidad}.",
-                    code="INSUFFICIENT_STOCK",
-                )
-
-            precio_lista = Decimal(
-                prod["precio_mayorista"]
-                if datos.tipo_precio == "mayorista" and prod["precio_mayorista"] is not None
-                else prod["precio_minorista"]
-            )
-            subtotal_lista = _q2(precio_lista * cantidad)
-            aplica_mp = bool(prod["aplica_descuento_medio_pago"])
-
-            subtotal_con_mp_ref = subtotal_lista
-            desc_mp_linea = Decimal("0.00")
-            if tasa_unica is not None and aplica_mp and tasa_unica > 0:
-                desc_mp_linea = _q2(subtotal_lista * (tasa_unica / Decimal("100")))
-                subtotal_con_mp_ref = subtotal_lista - desc_mp_linea
-            elif tasa_unica is None and aplica_mp and pct_ref_promo > 0:
-                subtotal_con_mp_ref = subtotal_lista - _q2(
-                    subtotal_lista * (pct_ref_promo / Decimal("100"))
-                )
-
-            promo_id: int | None = None
-            subtotal_linea = subtotal_lista
-            if permite_promos:
-                cand_id, cand_sub = _calcular_mejor_promo(
-                    promos_por_prod.get(prod_id, []),
-                    cantidad,
-                    precio_lista,
-                    subtotal_lista,
-                )
-                if cand_id is not None and cand_sub <= subtotal_con_mp_ref:
-                    promo_id = cand_id
-                    subtotal_linea = cand_sub
-                    desc_mp_linea = Decimal("0.00")
-
-            if tasa_unica is not None and promo_id is None:
-                subtotal_linea = _q2(subtotal_lista - desc_mp_linea)
-
-            lineas.append(
-                {
-                    "producto_id": prod["id"],
-                    "nombre": prod["nombre"],
-                    "cantidad": cantidad,
-                    "precio_lista_unitario": _q2(precio_lista),
-                    "precio_unitario_aplicado": _q2(subtotal_linea / cantidad),
-                    "costo_historico": _q2(Decimal(prod["costo_unitario_actual"])),
-                    "promocion_id": promo_id,
-                    "descuento_medio_pago_aplicado": desc_mp_linea,
-                    "subtotal": subtotal_linea,
-                    "aplica_mp": aplica_mp,
-                }
-            )
-
-        # 6. Calcular descuentos por pago (exacto en tasa única o prorrateado en mixto)
-        descuentos_por_pago: list[Decimal] = []
-        if tasa_unica is not None:
-            descuento_total = _q2(
-                sum((ln["descuento_medio_pago_aplicado"] for ln in lineas), Decimal("0.00"))
-            )
-            restante_desc = descuento_total
-            for idx, pago in enumerate(datos.pagos):
-                if idx == len(datos.pagos) - 1:
-                    desc_p = restante_desc
-                else:
-                    desc_p = (
-                        _q2(descuento_total * (pago.monto / suma_pagos))
-                        if suma_pagos > 0
-                        else Decimal("0.00")
-                    )
-                    restante_desc -= desc_p
-                descuentos_por_pago.append(desc_p)
-            total_venta = _q2(sum((ln["subtotal"] for ln in lineas), Decimal("0.00")))
-        else:
-            total_sin_desc = sum((ln["subtotal"] for ln in lineas), Decimal("0.00"))
-            base_elegible = sum(
-                (ln["subtotal"] for ln in lineas if ln["aplica_mp"] and ln["promocion_id"] is None),
-                Decimal("0.00"),
-            )
-            ratio_elegible = (
-                base_elegible / total_sin_desc if total_sin_desc > 0 else Decimal("0")
-            )
-            for pago in datos.pagos:
-                d_p = Decimal(configs_mp[pago.medio_pago]["porcentaje_descuento"]) / Decimal("100")
-                d_eff = d_p * ratio_elegible
-                if d_eff >= Decimal("1"):
-                    raise BusinessRuleError(
-                        "Descuento del 100% no soportado en pagos mixtos.",
-                        code="INVALID_MIXED_DISCOUNT",
-                    )
-                desc_p = (
-                    _q2(pago.monto * d_eff / (Decimal("1") - d_eff))
-                    if d_eff > 0
-                    else Decimal("0.00")
-                )
-                descuentos_por_pago.append(desc_p)
-            descuento_total = _q2(sum(descuentos_por_pago, Decimal("0.00")))
-            total_venta = _q2(total_sin_desc - descuento_total)
-            _distribuir_descuento_en_lineas(lineas, descuento_total)
+        # 5 y 6. Calcular líneas y descuentos por pago
+        calculo = _calcular_lineas_y_descuentos(
+            items_agrupados=items_agrupados,
+            tipo_precio=datos.tipo_precio,
+            productos_db=productos_db,
+            promos_por_prod=promos_por_prod,
+            pagos=datos.pagos,
+            configs_mp=configs_mp,
+            permite_promos=permite_promos,
+            validar_stock=True,
+            modo_cotizacion=False,
+        )
+        lineas = calculo["lineas"]
+        descuentos_por_pago = calculo["descuentos_por_pago"]
+        descuento_total = calculo["descuento_medio_pago"]
+        total_venta = calculo["total_venta"]
+        suma_pagos = calculo["suma_pagos"]
 
         if suma_pagos != total_venta:
             raise BusinessRuleError(
@@ -542,7 +660,7 @@ def registrar_venta(
         )
 
         items_resp = [
-            {k: v for k, v in ln.items() if k not in ("costo_historico", "aplica_mp")}
+            {k: v for k, v in ln.items() if k not in _INTERNAL_LINE_KEYS}
             for ln in lineas
         ]
         resultado: dict[str, Any] = {
@@ -561,6 +679,94 @@ def registrar_venta(
                 (venta_id, respuesta_json, idempotency_key, usuario_id),
             )
         return resultado, False
+
+
+def cotizar_venta(datos: VentaCotizarRequest) -> dict[str, Any]:
+    """Calcula una cotización exacta de solo lectura sin bloquear filas ni modificar stock."""
+    items_agrupados = _agrupar_items(datos.items)
+    ids_productos = sorted(prod_id for prod_id, _ in items_agrupados)
+
+    with get_db_cursor() as cur:
+        configs_mp, permite_promos = _cargar_configs_medios_pago(cur, datos.pagos)
+        cur.execute(
+            """
+            SELECT id, nombre, precio_minorista, precio_mayorista,
+                   costo_unitario_actual, stock_actual, aplica_descuento_medio_pago, activo
+            FROM productos
+            WHERE id = ANY(%s)
+            ORDER BY id ASC;
+            """,
+            (ids_productos,),
+        )
+        productos_db = {row["id"]: row for row in cur.fetchall()}
+        promos_por_prod = (
+            _cargar_promociones_por_producto(cur, ids_productos)
+            if permite_promos
+            else {}
+        )
+
+    calculo = _calcular_lineas_y_descuentos(
+        items_agrupados=items_agrupados,
+        tipo_precio=datos.tipo_precio,
+        productos_db=productos_db,
+        promos_por_prod=promos_por_prod,
+        pagos=datos.pagos,
+        configs_mp=configs_mp,
+        permite_promos=permite_promos,
+        validar_stock=False,
+        modo_cotizacion=True,
+    )
+    lineas = calculo["lineas"]
+    items_resp = [
+        {
+            "producto_id": ln["producto_id"],
+            "nombre": ln["nombre"],
+            "cantidad": ln["cantidad"],
+            "precio_lista_unitario": ln["precio_lista_unitario"],
+            "precio_unitario_aplicado": ln["precio_unitario_aplicado"],
+            "subtotal_lista": ln["subtotal_lista"],
+            "promocion_id": ln["promocion_id"],
+            "promocion_nombre": ln["promocion_nombre"],
+            "descuento_promocion_aplicado": ln["descuento_promocion_aplicado"],
+            "descuento_medio_pago_aplicado": ln["descuento_medio_pago_aplicado"],
+            "subtotal": ln["subtotal"],
+            "aplica_descuento_medio_pago": ln["aplica_mp"],
+            "stock_disponible": ln["stock_disponible"],
+            "stock_suficiente": ln["stock_suficiente"],
+        }
+        for ln in lineas
+    ]
+    pagos_resp = [
+        {
+            "medio_pago": pago.medio_pago,
+            "porcentaje_descuento": Decimal(configs_mp[pago.medio_pago]["porcentaje_descuento"]),
+            "permite_promociones": bool(configs_mp[pago.medio_pago]["permite_promociones"]),
+            "monto": _q2(pago.monto) if pago.monto is not None else None,
+            "descuento_aplicado": desc_p,
+        }
+        for pago, desc_p in zip(datos.pagos, calculo["descuentos_por_pago"], strict=True)
+    ]
+
+    total_venta = calculo["total_venta"]
+    suma_pagos = calculo["suma_pagos"]
+    descuento_total = _q2(calculo["descuento_promociones"] + calculo["descuento_medio_pago"])
+
+    return {
+        "tipo_precio": datos.tipo_precio,
+        "subtotal_lista": calculo["subtotal_lista"],
+        "descuento_promociones": calculo["descuento_promociones"],
+        "descuento_medio_pago": calculo["descuento_medio_pago"],
+        "descuento_total": descuento_total,
+        "total_venta": total_venta,
+        "suma_pagos": suma_pagos,
+        "diferencia_pagos": _q2(suma_pagos - total_venta),
+        "permite_promociones": permite_promos,
+        "requiere_montos_pago_mixto": calculo["requiere_montos_pago_mixto"],
+        "montos_exceden_total": calculo["montos_exceden_total"],
+        "tiene_stock_insuficiente": any(not ln["stock_suficiente"] for ln in lineas),
+        "items": items_resp,
+        "pagos": pagos_resp,
+    }
 
 
 def listar_ventas(
@@ -800,6 +1006,7 @@ def obtener_venta_detalle(
         "pagos": pagos,
     }
 
+
 def anular_venta(
     venta_id: int,
     motivo: str,
@@ -962,6 +1169,7 @@ def anular_venta(
         "cuenta_corriente_revertida": total_revertido_cuenta,
         "turno_estaba_cerrado": turno_cerrado,
     }
+
 
 def limpiar_idempotency_keys_expiradas(
     *,
