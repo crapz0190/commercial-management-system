@@ -287,3 +287,143 @@ def test_migracion_004_columnas_constraints_e_indices() -> None:
     assert columnas_esperadas.issubset(columnas_actuales)
     assert constraints_esperados.issubset(constraints_actuales)
     assert indices_esperados.issubset(indices_actuales)
+
+
+def test_migracion_005_promociones_lista_y_medios() -> None:
+    if not TEST_DB_URL:
+        pytest.skip("TEST_DATABASE_URL no definida")
+
+    with psycopg.connect(TEST_DB_URL) as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT table_name, column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'public';
+            """
+        )
+        columnas = {(fila[0], fila[1]) for fila in cur.fetchall()}
+
+        cur.execute(
+            """
+            SELECT conname
+            FROM pg_constraint
+            WHERE contype = 'c'
+              AND connamespace = 'public'::regnamespace;
+            """
+        )
+        checks = {fila[0] for fila in cur.fetchall()}
+
+        cur.execute(
+            """
+            SELECT contype
+            FROM pg_constraint
+            WHERE conrelid = 'promocion_medios_pago'::regclass;
+            """
+        )
+        tipos_constraints = [fila[0] for fila in cur.fetchall()]
+
+        cur.execute(
+            """
+            SELECT indexname
+            FROM pg_indexes
+            WHERE schemaname = 'public';
+            """
+        )
+        indices = {fila[0] for fila in cur.fetchall()}
+
+    assert {
+        ("promociones", "aplica_tipo_precio"),
+        ("promocion_medios_pago", "promocion_id"),
+        ("promocion_medios_pago", "medio_pago"),
+    }.issubset(columnas)
+    assert "chk_promociones_aplica_tipo_precio" in checks
+    assert tipos_constraints.count("p") == 1
+    assert tipos_constraints.count("f") == 2
+    assert "idx_promocion_medios_pago_medio" in indices
+
+
+def test_promociones_sql_lista_medios_y_cascade(
+    db_ctx: tuple[psycopg.Connection[dict[str, Any]], int, int],
+) -> None:
+    from app.services import ventas_service
+
+    conn, _, cat_id = db_ctx
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO productos (
+                codigo_barras, nombre, categoria_id, tipo_unidad, precio_minorista
+            )
+            VALUES ('9990005551110', 'Cerveza Test Promo', %s, 'unidad', 2500.00)
+            RETURNING id;
+            """,
+            (cat_id,),
+        )
+        prod_row = cur.fetchone()
+        assert prod_row is not None
+        prod_id = int(prod_row["id"])
+
+        cur.execute(
+            """
+            INSERT INTO promociones (
+                nombre, tipo_promo, precio_promocional_total, aplica_tipo_precio, activa
+            ) VALUES ('Promo Min Ef', 'cantidad_mismo_producto', 6000.00, 'minorista', TRUE)
+            RETURNING id;
+            """
+        )
+        p1_row = cur.fetchone()
+        assert p1_row is not None
+        p1_id = int(p1_row["id"])
+
+        cur.execute(
+            """
+            INSERT INTO promociones (
+                nombre, tipo_promo, descuento_porcentaje, aplica_tipo_precio, activa
+            ) VALUES ('Promo Ambos Ef Deb', 'descuento_porcentaje', 10.00, 'ambos', TRUE)
+            RETURNING id;
+            """
+        )
+        p2_row = cur.fetchone()
+        assert p2_row is not None
+        p2_id = int(p2_row["id"])
+
+        cur.executemany(
+            """
+            INSERT INTO detalle_promociones (promocion_id, producto_id, cantidad_requerida)
+            VALUES (%s, %s, %s);
+            """,
+            [(p1_id, prod_id, 3), (p2_id, prod_id, 1)],
+        )
+        cur.executemany(
+            """
+            INSERT INTO promocion_medios_pago (promocion_id, medio_pago)
+            VALUES (%s, %s);
+            """,
+            [(p1_id, "efectivo"), (p2_id, "debito"), (p2_id, "efectivo")],
+        )
+
+        minorista = ventas_service._cargar_promociones_por_producto(cur, [prod_id], "minorista")
+        assert [int(r["promocion_id"]) for r in minorista[prod_id]] == [p1_id, p2_id]
+        assert minorista[prod_id][0]["medios_pago"] == ["efectivo"]
+        assert minorista[prod_id][1]["medios_pago"] == ["debito", "efectivo"]
+
+        mayorista = ventas_service._cargar_promociones_por_producto(cur, [prod_id], "mayorista")
+        assert [int(r["promocion_id"]) for r in mayorista[prod_id]] == [p2_id]
+
+        with pytest.raises(pg_errors.CheckViolation), conn.transaction():
+            cur.execute(
+                """
+                INSERT INTO promociones (
+                    nombre, tipo_promo, descuento_porcentaje, aplica_tipo_precio
+                ) VALUES ('Promo Invalida', 'descuento_porcentaje', 5.00, 'vip');
+                """
+            )
+
+        cur.execute("DELETE FROM promociones WHERE id = %s;", (p1_id,))
+        cur.execute(
+            "SELECT COUNT(*) AS total FROM promocion_medios_pago WHERE promocion_id = %s;",
+            (p1_id,),
+        )
+        cnt_row = cur.fetchone()
+        assert cnt_row is not None
+        assert cnt_row["total"] == 0

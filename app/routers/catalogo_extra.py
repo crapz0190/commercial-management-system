@@ -189,7 +189,7 @@ def listar_promociones(
     "/promociones",
     response_model=PromocionResponse,
     status_code=status.HTTP_201_CREATED,
-    responses={**ADMIN_RESPONSES, **NOT_FOUND_RESPONSE},
+    responses={**ADMIN_RESPONSES, **BAD_REQUEST_RESPONSE, **NOT_FOUND_RESPONSE},
 )
 def crear_promocion(datos: PromocionCreate, request: Request, admin: AdminUser):
     return catalogo_extra_service.crear_promocion(

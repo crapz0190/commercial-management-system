@@ -153,26 +153,64 @@ def _distribuir_descuento_en_lineas(
 def _cargar_promociones_por_producto(
     cur: psycopg.Cursor[dict[str, Any]],
     ids_productos: list[int],
+    tipo_precio: str,
 ) -> dict[int, list[dict[str, Any]]]:
     promos_por_prod: dict[int, list[dict[str, Any]]] = {}
     cur.execute(
         """
-        SELECT p.id AS promocion_id, p.nombre AS promocion_nombre,
-               p.tipo_promo, dp.producto_id, dp.cantidad_requerida,
-               p.precio_promocional_total, p.descuento_porcentaje
+        SELECT p.id AS promocion_id,
+               p.nombre AS promocion_nombre,
+               p.tipo_promo,
+               p.aplica_tipo_precio,
+               dp.producto_id,
+               dp.cantidad_requerida,
+               p.precio_promocional_total,
+               p.descuento_porcentaje,
+               COALESCE(
+                   ARRAY_AGG(DISTINCT pmp.medio_pago::TEXT ORDER BY pmp.medio_pago::TEXT)
+                   FILTER (WHERE pmp.medio_pago IS NOT NULL),
+                   ARRAY[]::TEXT[]
+               ) AS medios_pago
         FROM promociones p
         JOIN detalle_promociones dp ON dp.promocion_id = p.id
+        LEFT JOIN promocion_medios_pago pmp ON pmp.promocion_id = p.id
         WHERE p.activa = TRUE
           AND p.tipo_promo IN ('cantidad_mismo_producto', 'descuento_porcentaje')
+          AND p.aplica_tipo_precio IN (%s, 'ambos')
           AND dp.producto_id = ANY(%s)
           AND p.fecha_inicio <= NOW()
-          AND (p.fecha_fin IS NULL OR p.fecha_fin >= NOW());
+          AND (p.fecha_fin IS NULL OR p.fecha_fin >= NOW())
+        GROUP BY p.id, p.nombre, p.tipo_promo, p.aplica_tipo_precio,
+                 dp.producto_id, dp.cantidad_requerida,
+                 p.precio_promocional_total, p.descuento_porcentaje
+        ORDER BY p.id ASC;
         """,
-        (ids_productos,),
+        (tipo_precio, ids_productos),
     )
     for row in cur.fetchall():
         promos_por_prod.setdefault(row["producto_id"], []).append(row)
     return promos_por_prod
+
+def _filtrar_promos_elegibles(
+    promos: list[dict[str, Any]],
+    *,
+    tipo_precio: str,
+    medios_pago: set[str],
+) -> list[dict[str, Any]]:
+    elegibles: list[dict[str, Any]] = []
+    for promo in promos:
+        alcance_lista = promo.get("aplica_tipo_precio", "ambos")
+        if alcance_lista not in (tipo_precio, "ambos"):
+            continue
+
+        medios_promo = {str(m) for m in (promo.get("medios_pago") or ())}
+        if not medios_promo:
+            continue
+        if medios_pago and not medios_pago.issubset(medios_promo):
+            continue
+
+        elegibles.append(promo)
+    return elegibles
 
 
 def _calcular_lineas_y_descuentos(
@@ -217,6 +255,7 @@ def _calcular_lineas_y_descuentos(
         )
 
     lineas: list[dict[str, Any]] = []
+    medios_pago_set = {p.medio_pago for p in pagos}
     for prod_id, cantidad in items_agrupados:
         prod = productos_db.get(prod_id)
         if not prod or not prod["activo"]:
@@ -257,8 +296,13 @@ def _calcular_lineas_y_descuentos(
         subtotal_linea = subtotal_lista
         desc_promo_linea = Decimal("0.00")
         if permite_promos:
-            cand_id, cand_sub = _calcular_mejor_promo(
+            promos_elegibles = _filtrar_promos_elegibles(
                 promos_por_prod.get(prod_id, []),
+                tipo_precio=tipo_precio,
+                medios_pago=medios_pago_set,
+            )
+            cand_id, cand_sub = _calcular_mejor_promo(
+                promos_elegibles,
                 cantidad,
                 precio_lista,
                 subtotal_lista,
@@ -271,11 +315,12 @@ def _calcular_lineas_y_descuentos(
                 promo_nombre = next(
                     (
                         pr["promocion_nombre"]
-                        for pr in promos_por_prod.get(prod_id, [])
+                        for pr in promos_elegibles
                         if int(pr["promocion_id"]) == cand_id
                     ),
                     None,
                 )
+
 
         if tasa_unica is not None and promo_id is None:
             subtotal_linea = _q2(subtotal_lista - desc_mp_linea)
@@ -472,7 +517,7 @@ def registrar_venta(
 
         # 4. Cargar promociones activas soportadas
         promos_por_prod = (
-            _cargar_promociones_por_producto(cur, ids_productos)
+            _cargar_promociones_por_producto(cur, ids_productos, datos.tipo_precio)
             if permite_promos
             else {}
         )
@@ -700,7 +745,7 @@ def cotizar_venta(datos: VentaCotizarRequest) -> dict[str, Any]:
         )
         productos_db = {row["id"]: row for row in cur.fetchall()}
         promos_por_prod = (
-            _cargar_promociones_por_producto(cur, ids_productos)
+            _cargar_promociones_por_producto(cur, ids_productos, datos.tipo_precio)
             if permite_promos
             else {}
         )

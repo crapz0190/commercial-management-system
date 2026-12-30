@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
@@ -6,7 +7,24 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 TipoPromoSoportado = Literal["cantidad_mismo_producto", "descuento_porcentaje"]
 TipoPromo = Literal["cantidad_mismo_producto", "combo_productos", "descuento_porcentaje"]
+AplicaTipoPrecio = Literal["minorista", "mayorista", "ambos"]
+_SAFE_MEDIO_PAGO = re.compile(r"^[a-z0-9_]{2,20}$")
 
+
+def _normalizar_medios_pago(valores: list[str]) -> list[str]:
+    normalizados: list[str] = []
+    vistos: set[str] = set()
+    for raw in valores:
+        limpio = raw.strip().lower()
+        if not _SAFE_MEDIO_PAGO.fullmatch(limpio):
+            raise ValueError(
+                f"El medio de pago '{raw}' debe usar 2-20 caracteres en minúscula [a-z0-9_]."
+            )
+        if limpio in vistos:
+            raise ValueError(f"El medio de pago '{limpio}' está repetido.")
+        vistos.add(limpio)
+        normalizados.append(limpio)
+    return sorted(normalizados)
 
 def _limpiar_opcional(valor: str | None) -> str | None:
     if valor is None:
@@ -195,7 +213,12 @@ class PromocionCreate(BaseModel):
     tipo_promo: TipoPromoSoportado
     precio_promocional_total: Decimal | None = Field(default=None, gt=0)
     descuento_porcentaje: Decimal | None = Field(default=None, gt=0, le=100)
-    solo_efectivo_transferencia: bool = True
+    aplica_tipo_precio: AplicaTipoPrecio = "minorista"
+    medios_pago: list[str] = Field(..., min_length=1)
+    solo_efectivo_transferencia: bool = Field(
+        default=True,
+        description="Deprecado: usar medios_pago. Se conserva por compatibilidad.",
+    )
     fecha_inicio: datetime | None = None
     fecha_fin: datetime | None = None
     activa: bool = True
@@ -208,6 +231,11 @@ class PromocionCreate(BaseModel):
         if len(limpio) < 3:
             raise ValueError("El nombre de la promoción debe tener al menos 3 caracteres.")
         return limpio
+
+    @field_validator("medios_pago")
+    @classmethod
+    def validar_medios_pago(cls, v: list[str]) -> list[str]:
+        return _normalizar_medios_pago(v)
 
     @model_validator(mode="after")
     def validar_reglas_promo(self) -> "PromocionCreate":
@@ -239,7 +267,12 @@ class PromocionUpdate(BaseModel):
     nombre: str | None = Field(default=None, min_length=3, max_length=120)
     precio_promocional_total: Decimal | None = Field(default=None, gt=0)
     descuento_porcentaje: Decimal | None = Field(default=None, gt=0, le=100)
-    solo_efectivo_transferencia: bool | None = None
+    aplica_tipo_precio: AplicaTipoPrecio | None = None
+    medios_pago: list[str] | None = Field(default=None, min_length=1)
+    solo_efectivo_transferencia: bool | None = Field(
+        default=None,
+        description="Deprecado: usar medios_pago. Se conserva por compatibilidad.",
+    )
     fecha_inicio: datetime | None = None
     fecha_fin: datetime | None = None
     activa: bool | None = None
@@ -255,13 +288,28 @@ class PromocionUpdate(BaseModel):
             raise ValueError("El nombre de la promoción debe tener al menos 3 caracteres.")
         return limpio
 
+    @field_validator("medios_pago")
+    @classmethod
+    def validar_medios_pago(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        return _normalizar_medios_pago(v)
+
     @model_validator(mode="after")
     def validar_update(self) -> "PromocionUpdate":
         if not self.model_fields_set:
             raise ValueError("Debés enviar al menos un campo para actualizar.")
         _rechazar_nulos(
             self,
-            ("nombre", "solo_efectivo_transferencia", "fecha_inicio", "activa", "detalles"),
+            (
+                "nombre",
+                "aplica_tipo_precio",
+                "medios_pago",
+                "solo_efectivo_transferencia",
+                "fecha_inicio",
+                "activa",
+                "detalles",
+            ),
         )
         if self.detalles is not None:
             ids = [d.producto_id for d in self.detalles]
@@ -283,6 +331,8 @@ class PromocionResponse(BaseModel):
     tipo_promo: TipoPromo
     precio_promocional_total: Decimal | None = None
     descuento_porcentaje: Decimal | None = None
+    aplica_tipo_precio: AplicaTipoPrecio
+    medios_pago: list[str]
     solo_efectivo_transferencia: bool
     fecha_inicio: datetime
     fecha_fin: datetime | None = None

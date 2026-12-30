@@ -76,8 +76,14 @@ class _FakeCursor:
             ids = set(params[0]) if params else set()
             self._rows = [r for r in self._productos if r["id"] in ids]
         elif "FROM promociones" in query:
-            ids = set(params[0]) if params else set()
-            self._rows = [r for r in self._promos if r["producto_id"] in ids]
+            tipo_precio = params[0]
+            ids = set(params[1])
+            self._rows = [
+                r
+                for r in self._promos
+                if r["producto_id"] in ids
+                and r.get("aplica_tipo_precio", "ambos") in (tipo_precio, "ambos")
+            ]
         else:
             raise AssertionError(f"Query inesperada en cotizar_venta: {query}")
 
@@ -153,6 +159,8 @@ def test_cotizar_agrupa_items_elige_promo_y_respeta_permite_promociones(
         "promocion_id": 7,
         "promocion_nombre": "2x1500",
         "tipo_promo": "cantidad_mismo_producto",
+        "aplica_tipo_precio": "ambos",
+        "medios_pago": ["efectivo"],
         "producto_id": 10,
         "cantidad_requerida": Decimal("2"),
         "precio_promocional_total": Decimal("1500.00"),
@@ -215,6 +223,8 @@ def test_cotizar_elige_mejor_promo_porcentaje_sobre_combo(
                 "promocion_id": 1,
                 "promocion_nombre": "25% OFF",
                 "tipo_promo": "descuento_porcentaje",
+                "aplica_tipo_precio": "ambos",
+                "medios_pago": ["debito"],
                 "producto_id": 1,
                 "cantidad_requerida": Decimal("1"),
                 "precio_promocional_total": None,
@@ -224,6 +234,8 @@ def test_cotizar_elige_mejor_promo_porcentaje_sobre_combo(
                 "promocion_id": 2,
                 "promocion_nombre": "2x1600",
                 "tipo_promo": "cantidad_mismo_producto",
+                "aplica_tipo_precio": "ambos",
+                "medios_pago": ["debito"],
                 "producto_id": 1,
                 "cantidad_requerida": Decimal("2"),
                 "precio_promocional_total": Decimal("1600.00"),
@@ -414,3 +426,136 @@ def test_cotizar_errores_de_negocio(monkeypatch: pytest.MonkeyPatch) -> None:
             )
         )
     assert exc_mix.value.code == "INVALID_MIXED_DISCOUNT"
+
+
+def test_cotizar_filtra_promos_por_tipo_precio_y_medio_pago(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_cursor(
+        monkeypatch,
+        productos=[_prod(1, "1000.00", mayorista="800.00")],
+        configs_mp=[
+            _mp("efectivo", "0.00", permite_promos=True),
+            _mp("debito", "0.00", permite_promos=True),
+        ],
+        promos=[
+            {
+                "promocion_id": 1,
+                "promocion_nombre": "3x Minorista Ef",
+                "tipo_promo": "cantidad_mismo_producto",
+                "aplica_tipo_precio": "minorista",
+                "medios_pago": ["efectivo"],
+                "producto_id": 1,
+                "cantidad_requerida": Decimal("3"),
+                "precio_promocional_total": Decimal("2400.00"),
+                "descuento_porcentaje": None,
+            },
+            {
+                "promocion_id": 2,
+                "promocion_nombre": "Sin medios (fail-closed)",
+                "tipo_promo": "descuento_porcentaje",
+                "aplica_tipo_precio": "ambos",
+                "medios_pago": [],
+                "producto_id": 1,
+                "cantidad_requerida": Decimal("1"),
+                "precio_promocional_total": None,
+                "descuento_porcentaje": Decimal("50.00"),
+            },
+        ],
+    )
+    items = [ItemVentaInput(producto_id=1, cantidad=Decimal("3"))]
+
+    # Minorista + efectivo: aplica promo 1, ignora promo 2 (sin medios)
+    min_ef = VentaCotizacionResponse.model_validate(
+        ventas_service.cotizar_venta(
+            VentaCotizarRequest(
+                tipo_precio="minorista",
+                items=items,
+                pagos=[PagoCotizacionInput(medio_pago="efectivo")],
+            )
+        )
+    )
+    assert min_ef.items[0].promocion_id == 1
+    assert min_ef.total_venta == Decimal("2400.00")
+
+    # Minorista + débito: no aplica aunque débito tenga permite_promociones=True
+    min_deb = VentaCotizacionResponse.model_validate(
+        ventas_service.cotizar_venta(
+            VentaCotizarRequest(
+                tipo_precio="minorista",
+                items=items,
+                pagos=[PagoCotizacionInput(medio_pago="debito")],
+            )
+        )
+    )
+    assert min_deb.items[0].promocion_id is None
+    assert min_deb.total_venta == Decimal("3000.00")
+
+    # Mayorista + efectivo: excluido por aplica_tipo_precio='minorista'
+    may_ef = VentaCotizacionResponse.model_validate(
+        ventas_service.cotizar_venta(
+            VentaCotizarRequest(
+                tipo_precio="mayorista",
+                items=items,
+                pagos=[PagoCotizacionInput(medio_pago="efectivo")],
+            )
+        )
+    )
+    assert may_ef.items[0].promocion_id is None
+    assert may_ef.total_venta == Decimal("2400.00")
+
+
+def test_cotizar_pago_mixto_exige_todos_los_medios_en_la_promo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_cursor(
+        monkeypatch,
+        productos=[_prod(1, "1000.00")],
+        configs_mp=[
+            _mp("efectivo", "0.00", permite_promos=True),
+            _mp("transferencia", "0.00", permite_promos=True),
+            _mp("debito", "0.00", permite_promos=True),
+        ],
+        promos=[
+            {
+                "promocion_id": 5,
+                "promocion_nombre": "Solo Ef/Transf",
+                "tipo_promo": "descuento_porcentaje",
+                "aplica_tipo_precio": "minorista",
+                "medios_pago": ["efectivo", "transferencia"],
+                "producto_id": 1,
+                "cantidad_requerida": Decimal("1"),
+                "precio_promocional_total": None,
+                "descuento_porcentaje": Decimal("10.00"),
+            }
+        ],
+    )
+    items = [ItemVentaInput(producto_id=1, cantidad=Decimal("1"))]
+
+    mix_bloqueado = VentaCotizacionResponse.model_validate(
+        ventas_service.cotizar_venta(
+            VentaCotizarRequest(
+                items=items,
+                pagos=[
+                    PagoCotizacionInput(medio_pago="efectivo", monto=Decimal("500.00")),
+                    PagoCotizacionInput(medio_pago="debito", monto=Decimal("500.00")),
+                ],
+            )
+        )
+    )
+    assert mix_bloqueado.items[0].promocion_id is None
+    assert mix_bloqueado.total_venta == Decimal("1000.00")
+
+    mix_valido = VentaCotizacionResponse.model_validate(
+        ventas_service.cotizar_venta(
+            VentaCotizarRequest(
+                items=items,
+                pagos=[
+                    PagoCotizacionInput(medio_pago="efectivo", monto=Decimal("450.00")),
+                    PagoCotizacionInput(medio_pago="transferencia", monto=Decimal("450.00")),
+                ],
+            )
+        )
+    )
+    assert mix_valido.items[0].promocion_id == 5
+    assert mix_valido.total_venta == Decimal("900.00")
