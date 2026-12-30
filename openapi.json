@@ -4190,6 +4190,16 @@
               }
             }
           },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Recurso no encontrado.",
             "content": {
@@ -9991,9 +10001,28 @@
             ],
             "title": "Descuento Porcentaje"
           },
+          "aplica_tipo_precio": {
+            "type": "string",
+            "enum": [
+              "minorista",
+              "mayorista",
+              "ambos"
+            ],
+            "title": "Aplica Tipo Precio",
+            "default": "minorista"
+          },
+          "medios_pago": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Medios Pago"
+          },
           "solo_efectivo_transferencia": {
             "type": "boolean",
             "title": "Solo Efectivo Transferencia",
+            "description": "Deprecado: usar medios_pago. Se conserva por compatibilidad.",
             "default": true
           },
           "fecha_inicio": {
@@ -10038,6 +10067,7 @@
         "required": [
           "nombre",
           "tipo_promo",
+          "medios_pago",
           "detalles"
         ],
         "title": "PromocionCreate"
@@ -10083,6 +10113,22 @@
             ],
             "title": "Descuento Porcentaje"
           },
+          "aplica_tipo_precio": {
+            "type": "string",
+            "enum": [
+              "minorista",
+              "mayorista",
+              "ambos"
+            ],
+            "title": "Aplica Tipo Precio"
+          },
+          "medios_pago": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Medios Pago"
+          },
           "solo_efectivo_transferencia": {
             "type": "boolean",
             "title": "Solo Efectivo Transferencia"
@@ -10121,6 +10167,8 @@
           "id",
           "nombre",
           "tipo_promo",
+          "aplica_tipo_precio",
+          "medios_pago",
           "solo_efectivo_transferencia",
           "fecha_inicio",
           "activa",
@@ -10174,6 +10222,37 @@
             ],
             "title": "Descuento Porcentaje"
           },
+          "aplica_tipo_precio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "minorista",
+                  "mayorista",
+                  "ambos"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aplica Tipo Precio"
+          },
+          "medios_pago": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Medios Pago"
+          },
           "solo_efectivo_transferencia": {
             "anyOf": [
               {
@@ -10183,7 +10262,8 @@
                 "type": "null"
               }
             ],
-            "title": "Solo Efectivo Transferencia"
+            "title": "Solo Efectivo Transferencia",
+            "description": "Deprecado: usar medios_pago. Se conserva por compatibilidad."
           },
           "fecha_inicio": {
             "anyOf": [
