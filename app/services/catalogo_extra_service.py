@@ -363,6 +363,83 @@ def _cargar_detalles_promociones(
     return agrupado
 
 
+def _cargar_medios_pago_promociones(
+    cur: Any,
+    promo_ids: list[int],
+) -> dict[int, list[str]]:
+    if not promo_ids:
+        return {}
+    cur.execute(
+        """
+        SELECT promocion_id, medio_pago
+        FROM promocion_medios_pago
+        WHERE promocion_id = ANY(%s)
+        ORDER BY promocion_id ASC, medio_pago ASC;
+        """,
+        (promo_ids,),
+    )
+    agrupado: dict[int, list[str]] = {}
+    for row in cur.fetchall():
+        pid = int(row["promocion_id"])
+        agrupado.setdefault(pid, []).append(str(row["medio_pago"]))
+    return agrupado
+
+
+def _validar_medios_pago_promo(cur: Any, medios_pago: list[str]) -> list[str]:
+    medios_ordenados = sorted(set(medios_pago))
+    cur.execute(
+        """
+        SELECT medio_pago, activo, permite_promociones
+        FROM config_medios_pago
+        WHERE medio_pago = ANY(%s)
+        ORDER BY medio_pago ASC
+        FOR SHARE;
+        """,
+        (medios_ordenados,),
+    )
+    filas = {str(row["medio_pago"]): row for row in cur.fetchall()}
+
+    faltantes = [m for m in medios_ordenados if m not in filas]
+    if faltantes:
+        raise BusinessRuleError(
+            f"Medio(s) de pago inexistente(s): {', '.join(faltantes)}.",
+            code="INVALID_PAYMENT_METHOD",
+        )
+
+    inactivos = [m for m in medios_ordenados if not filas[m]["activo"]]
+    if inactivos:
+        raise BusinessRuleError(
+            f"Medio(s) de pago inactivo(s): {', '.join(inactivos)}.",
+            code="PAYMENT_METHOD_INACTIVE",
+        )
+
+    no_habilitados = [m for m in medios_ordenados if not filas[m]["permite_promociones"]]
+    if no_habilitados:
+        raise BusinessRuleError(
+            "Medio(s) de pago no habilitado(s) para promociones: "
+            f"{', '.join(no_habilitados)}.",
+            code="PAYMENT_METHOD_PROMOS_DISABLED",
+        )
+
+    return medios_ordenados
+
+
+def _reemplazar_medios_pago_promo(
+    cur: Any,
+    promo_id: int,
+    medios_pago: list[str],
+) -> None:
+    cur.execute("DELETE FROM promocion_medios_pago WHERE promocion_id = %s;", (promo_id,))
+    if medios_pago:
+        cur.executemany(
+            """
+            INSERT INTO promocion_medios_pago (promocion_id, medio_pago)
+            VALUES (%s, %s);
+            """,
+            [(promo_id, medio) for medio in medios_pago],
+        )
+
+
 def listar_promociones(
     *,
     solo_activas: bool = True,
@@ -382,7 +459,8 @@ def listar_promociones(
     query = sql.SQL(
         """
         SELECT id, nombre, tipo_promo, precio_promocional_total, descuento_porcentaje,
-               solo_efectivo_transferencia, fecha_inicio, fecha_fin, activa
+               aplica_tipo_precio, solo_efectivo_transferencia,
+               fecha_inicio, fecha_fin, activa
         FROM promociones
         {where}
         ORDER BY activa DESC, id DESC;
@@ -392,8 +470,17 @@ def listar_promociones(
     with get_db_cursor() as cur:
         cur.execute(query)
         promos = cur.fetchall()
-        detalles_map = _cargar_detalles_promociones(cur, [int(p["id"]) for p in promos])
-    return [{**p, "detalles": detalles_map.get(int(p["id"]), [])} for p in promos]
+        promo_ids = [int(p["id"]) for p in promos]
+        detalles_map = _cargar_detalles_promociones(cur, promo_ids)
+        medios_map = _cargar_medios_pago_promociones(cur, promo_ids)
+    return [
+        {
+            **p,
+            "detalles": detalles_map.get(int(p["id"]), []),
+            "medios_pago": medios_map.get(int(p["id"]), []),
+        }
+        for p in promos
+    ]
 
 
 def crear_promocion(
@@ -416,22 +503,26 @@ def crear_promocion(
                 code="PRODUCT_NOT_FOUND",
             )
 
+        medios_validos = _validar_medios_pago_promo(cur, datos.medios_pago)
+
         if datos.fecha_inicio is not None:
             cur.execute(
                 """
                 INSERT INTO promociones (
                     nombre, tipo_promo, precio_promocional_total, descuento_porcentaje,
-                    solo_efectivo_transferencia, fecha_inicio, fecha_fin, activa
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    aplica_tipo_precio, solo_efectivo_transferencia,
+                    fecha_inicio, fecha_fin, activa
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id, nombre, tipo_promo, precio_promocional_total,
-                          descuento_porcentaje, solo_efectivo_transferencia,
-                          fecha_inicio, fecha_fin, activa;
+                          descuento_porcentaje, aplica_tipo_precio,
+                          solo_efectivo_transferencia, fecha_inicio, fecha_fin, activa;
                 """,
                 (
                     datos.nombre,
                     datos.tipo_promo,
                     datos.precio_promocional_total,
                     datos.descuento_porcentaje,
+                    datos.aplica_tipo_precio,
                     datos.solo_efectivo_transferencia,
                     datos.fecha_inicio,
                     datos.fecha_fin,
@@ -443,17 +534,19 @@ def crear_promocion(
                 """
                 INSERT INTO promociones (
                     nombre, tipo_promo, precio_promocional_total, descuento_porcentaje,
-                    solo_efectivo_transferencia, fecha_fin, activa
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    aplica_tipo_precio, solo_efectivo_transferencia,
+                    fecha_fin, activa
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id, nombre, tipo_promo, precio_promocional_total,
-                          descuento_porcentaje, solo_efectivo_transferencia,
-                          fecha_inicio, fecha_fin, activa;
+                          descuento_porcentaje, aplica_tipo_precio,
+                          solo_efectivo_transferencia, fecha_inicio, fecha_fin, activa;
                 """,
                 (
                     datos.nombre,
                     datos.tipo_promo,
                     datos.precio_promocional_total,
                     datos.descuento_porcentaje,
+                    datos.aplica_tipo_precio,
                     datos.solo_efectivo_transferencia,
                     datos.fecha_fin,
                     datos.activa,
@@ -473,6 +566,14 @@ def crear_promocion(
                 (promo_id, det.producto_id, det.cantidad_requerida),
             )
 
+        cur.executemany(
+            """
+            INSERT INTO promocion_medios_pago (promocion_id, medio_pago)
+            VALUES (%s, %s);
+            """,
+            [(promo_id, medio) for medio in medios_validos],
+        )
+
         detalles = _cargar_detalles_promociones(cur, [promo_id]).get(promo_id, [])
         registrar_auditoria(
             cur,
@@ -480,10 +581,15 @@ def crear_promocion(
             accion="CREAR_PROMOCION",
             tabla_afectada="promociones",
             registro_id=promo_id,
-            detalle={"nombre": promo["nombre"], "tipo_promo": promo["tipo_promo"]},
+            detalle={
+                "nombre": promo["nombre"],
+                "tipo_promo": promo["tipo_promo"],
+                "aplica_tipo_precio": promo["aplica_tipo_precio"],
+                "medios_pago": medios_validos,
+            },
             ip_origen=ip_origen,
         )
-        return {**promo, "detalles": detalles}
+        return {**promo, "detalles": detalles, "medios_pago": medios_validos}
 
 
 def actualizar_promocion(
@@ -498,7 +604,8 @@ def actualizar_promocion(
         cur.execute(
             """
             SELECT id, nombre, tipo_promo, precio_promocional_total, descuento_porcentaje,
-                   solo_efectivo_transferencia, fecha_inicio, fecha_fin, activa
+                   aplica_tipo_precio, solo_efectivo_transferencia,
+                   fecha_inicio, fecha_fin, activa
             FROM promociones
             WHERE id = %s
             FOR UPDATE;
@@ -557,12 +664,21 @@ def actualizar_promocion(
                 code="PROMO_INVALID_DATES",
             )
 
+        medios_validos: list[str] | None = None
+        medios_anteriores: list[str] | None = None
+        if datos.medios_pago is not None:
+            medios_validos = _validar_medios_pago_promo(cur, datos.medios_pago)
+            medios_anteriores = _cargar_medios_pago_promociones(cur, [promocion_id]).get(
+                promocion_id, []
+            )
+
         set_cols: list[sql.Composable] = []
         params: list[Any] = []
         for col in (
             "nombre",
             "precio_promocional_total",
             "descuento_porcentaje",
+            "aplica_tipo_precio",
             "solo_efectivo_transferencia",
             "fecha_inicio",
             "fecha_fin",
@@ -579,8 +695,8 @@ def actualizar_promocion(
                 SET {sets}
                 WHERE id = %s
                 RETURNING id, nombre, tipo_promo, precio_promocional_total,
-                          descuento_porcentaje, solo_efectivo_transferencia,
-                          fecha_inicio, fecha_fin, activa;
+                          descuento_porcentaje, aplica_tipo_precio,
+                          solo_efectivo_transferencia, fecha_inicio, fecha_fin, activa;
                 """
             ).format(sets=sql.SQL(", ").join(set_cols))
             cur.execute(query, [*params, promocion_id])
@@ -613,14 +729,30 @@ def actualizar_promocion(
                     (promocion_id, det.producto_id, det.cantidad_requerida),
                 )
 
+        if medios_validos is not None:
+            _reemplazar_medios_pago_promo(cur, promocion_id, medios_validos)
+            medios_pago_resp = medios_validos
+        else:
+            medios_pago_resp = _cargar_medios_pago_promociones(cur, [promocion_id]).get(
+                promocion_id, []
+            )
+
         detalles = _cargar_detalles_promociones(cur, [promocion_id]).get(promocion_id, [])
+        detalle_audit: dict[str, Any] = {"campos": sorted(cambios.keys())}
+        if "aplica_tipo_precio" in cambios:
+            detalle_audit["aplica_tipo_precio_anterior"] = actual["aplica_tipo_precio"]
+            detalle_audit["aplica_tipo_precio_nuevo"] = promo["aplica_tipo_precio"]
+        if medios_validos is not None:
+            detalle_audit["medios_pago_anteriores"] = medios_anteriores or []
+            detalle_audit["medios_pago_nuevos"] = medios_validos
+
         registrar_auditoria(
             cur,
             usuario_id=usuario_id,
             accion="ACTUALIZAR_PROMOCION",
             tabla_afectada="promociones",
             registro_id=promocion_id,
-            detalle={"campos": sorted(cambios.keys())},
+            detalle=detalle_audit,
             ip_origen=ip_origen,
         )
-        return {**promo, "detalles": detalles}
+        return {**promo, "detalles": detalles, "medios_pago": medios_pago_resp}

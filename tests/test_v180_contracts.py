@@ -130,6 +130,7 @@ def test_v180_validaciones_pydantic():
             tipo_promo="cantidad_mismo_producto",
             precio_promocional_total=Decimal("1000.00"),
             descuento_porcentaje=Decimal("10.00"),
+            medios_pago=["efectivo"],  # <-- AGREGAR
             detalles=[DetallePromocionInput(producto_id=1, cantidad_requerida=Decimal("2"))],
         )
 
@@ -138,6 +139,7 @@ def test_v180_validaciones_pydantic():
             nombre="Promo duplicada",
             tipo_promo="descuento_porcentaje",
             descuento_porcentaje=Decimal("15.00"),
+            medios_pago=["efectivo"],  # <-- AGREGAR
             detalles=[
                 DetallePromocionInput(producto_id=1, cantidad_requerida=Decimal("1")),
                 DetallePromocionInput(producto_id=1, cantidad_requerida=Decimal("2")),
@@ -248,4 +250,69 @@ def test_patch_medio_pago_contrato_slug_y_validaciones(monkeypatch: pytest.Monke
     assert body["medio_pago"] == "efectivo"
     assert "comision_bancaria_pct" in body
     assert "dias_acreditacion" in body
+    assert "comision_bancaria_pct" in body
+    assert "dias_acreditacion" in body
+
+
+def test_promociones_lista_y_medios_validaciones_pydantic() -> None:
+    from app.schemas.catalogo_extra import PromocionUpdate
+
+    promo_ok = PromocionCreate(
+        nombre="Promo Cervecera",
+        tipo_promo="descuento_porcentaje",
+        descuento_porcentaje=Decimal("10.00"),
+        medios_pago=["  Transferencia ", "efectivo"],
+        detalles=[DetallePromocionInput(producto_id=1, cantidad_requerida=Decimal("1"))],
+    )
+    assert promo_ok.aplica_tipo_precio == "minorista"
+    assert promo_ok.medios_pago == ["efectivo", "transferencia"]
+
+    with pytest.raises(ValidationError):
+        PromocionCreate(
+            nombre="Sin medios",
+            tipo_promo="descuento_porcentaje",
+            descuento_porcentaje=Decimal("10.00"),
+            medios_pago=[],
+            detalles=[DetallePromocionInput(producto_id=1, cantidad_requerida=Decimal("1"))],
+        )
+
+    with pytest.raises(ValidationError):
+        PromocionCreate(
+            nombre="Medios duplicados",
+            tipo_promo="descuento_porcentaje",
+            descuento_porcentaje=Decimal("10.00"),
+            medios_pago=["Efectivo", "efectivo"],
+            detalles=[DetallePromocionInput(producto_id=1, cantidad_requerida=Decimal("1"))],
+        )
+
+    with pytest.raises(ValidationError):
+        PromocionCreate(
+            nombre="Slug invalido",
+            tipo_promo="descuento_porcentaje",
+            descuento_porcentaje=Decimal("10.00"),
+            medios_pago=["efec-tivo"],
+            detalles=[DetallePromocionInput(producto_id=1, cantidad_requerida=Decimal("1"))],
+        )
+
+    with pytest.raises(ValidationError):
+        PromocionCreate(
+            nombre="Lista invalida",
+            tipo_promo="descuento_porcentaje",
+            descuento_porcentaje=Decimal("10.00"),
+            aplica_tipo_precio="vip",  # type: ignore[arg-type]
+            medios_pago=["efectivo"],
+            detalles=[DetallePromocionInput(producto_id=1, cantidad_requerida=Decimal("1"))],
+        )
+
+    with pytest.raises(ValidationError):
+        PromocionUpdate(aplica_tipo_precio=None)
+
+    with pytest.raises(ValidationError):
+        PromocionUpdate(medios_pago=None)
+
+    with pytest.raises(ValidationError):
+        PromocionUpdate(medios_pago=[])
+
+    post_responses = app.openapi()["paths"]["/promociones"]["post"]["responses"]
+    assert "400" in post_responses
 
