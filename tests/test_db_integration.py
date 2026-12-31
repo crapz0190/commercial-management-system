@@ -427,3 +427,164 @@ def test_promociones_sql_lista_medios_y_cascade(
         cnt_row = cur.fetchone()
         assert cnt_row is not None
         assert cnt_row["total"] == 0
+
+
+def test_migracion_006_columnas_constraints_e_indices() -> None:
+    if not TEST_DB_URL:
+        pytest.skip("TEST_DATABASE_URL no definida")
+
+    columnas_esperadas = {
+        ("compras", "fecha_vencimiento"),
+        ("pagos_compra", "id"),
+        ("pagos_compra", "compra_id"),
+        ("pagos_compra", "usuario_id"),
+        ("pagos_compra", "fecha_pago"),
+        ("pagos_compra", "medio_pago"),
+        ("pagos_compra", "monto"),
+        ("pagos_compra", "referencia"),
+        ("pagos_compra", "observacion"),
+        ("pagos_compra", "estado"),
+        ("pagos_compra", "anulado_por"),
+        ("pagos_compra", "anulado_en"),
+        ("pagos_compra", "motivo_anulacion"),
+        ("pagos_compra", "creado_en"),
+    }
+    constraints_esperados = {
+        "chk_compras_fecha_vencimiento",
+        "chk_pagos_compra_medio_pago",
+        "chk_pagos_compra_monto",
+        "chk_pagos_compra_estado",
+        "chk_pagos_compra_estado_anulacion",
+    }
+    indices_esperados = {
+        "idx_pagos_compra_compra_activos",
+        "idx_pagos_compra_compra_fecha",
+        "idx_pagos_compra_fecha_activos",
+        "idx_pagos_compra_usuario",
+        "idx_compras_vencimiento_activas",
+    }
+
+    with psycopg.connect(TEST_DB_URL) as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT table_name, column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'public';
+            """
+        )
+        columnas = {(fila[0], fila[1]) for fila in cur.fetchall()}
+
+        cur.execute(
+            """
+            SELECT conname
+            FROM pg_constraint
+            WHERE contype = 'c'
+              AND connamespace = 'public'::regnamespace;
+            """
+        )
+        checks = {fila[0] for fila in cur.fetchall()}
+
+        cur.execute(
+            """
+            SELECT indexname
+            FROM pg_indexes
+            WHERE schemaname = 'public';
+            """
+        )
+        indices = {fila[0] for fila in cur.fetchall()}
+
+    assert columnas_esperadas.issubset(columnas)
+    assert constraints_esperados.issubset(checks)
+    assert indices_esperados.issubset(indices)
+
+
+def test_pagos_compra_checks_y_fk_restrict(
+    db_ctx: tuple[psycopg.Connection[dict[str, Any]], int, int],
+) -> None:
+    conn, user_id, _ = db_ctx
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO proveedores (razon_social)
+            VALUES ('Proveedor Test 006')
+            RETURNING id;
+            """
+        )
+        prov_row = cur.fetchone()
+        assert prov_row is not None
+        prov_id = int(prov_row["id"])
+
+        with pytest.raises(pg_errors.CheckViolation), conn.transaction():
+            cur.execute(
+                """
+                INSERT INTO compras (
+                    proveedor_id, usuario_id, tipo_comprobante, numero_comprobante,
+                    fecha_compra, fecha_vencimiento, subtotal_neto, total_factura
+                ) VALUES (%s, %s, 'A', '0001-BAD', '2026-12-20', '2026-12-19', 100.00, 100.00);
+                """,
+                (prov_id, user_id),
+            )
+
+        cur.execute(
+            """
+            INSERT INTO compras (
+                proveedor_id, usuario_id, tipo_comprobante, numero_comprobante,
+                fecha_compra, fecha_vencimiento, subtotal_neto, total_factura
+            ) VALUES (%s, %s, 'A', '0001-OK06', '2026-12-20', '2026-12-30', 1000.00, 1000.00)
+            RETURNING id;
+            """,
+            (prov_id, user_id),
+        )
+        compra_row = cur.fetchone()
+        assert compra_row is not None
+        compra_id = int(compra_row["id"])
+
+        with pytest.raises(pg_errors.CheckViolation), conn.transaction():
+            cur.execute(
+                """
+                INSERT INTO pagos_compra (compra_id, usuario_id, fecha_pago, medio_pago, monto)
+                VALUES (%s, %s, '2026-12-21', 'efectivo', 0.00);
+                """,
+                (compra_id, user_id),
+            )
+
+        with pytest.raises(pg_errors.CheckViolation), conn.transaction():
+            cur.execute(
+                """
+                INSERT INTO pagos_compra (compra_id, usuario_id, fecha_pago, medio_pago, monto)
+                VALUES (%s, %s, '2026-12-21', 'cripto', 100.00);
+                """,
+                (compra_id, user_id),
+            )
+
+        with pytest.raises(pg_errors.CheckViolation), conn.transaction():
+            cur.execute(
+                """
+                INSERT INTO pagos_compra (
+                    compra_id, usuario_id, fecha_pago, medio_pago, monto,
+                    estado, motivo_anulacion
+                ) VALUES (%s, %s, '2026-12-21', 'efectivo', 100.00, 'activo', 'no deberia');
+                """,
+                (compra_id, user_id),
+            )
+
+        with pytest.raises(pg_errors.CheckViolation), conn.transaction():
+            cur.execute(
+                """
+                INSERT INTO pagos_compra (
+                    compra_id, usuario_id, fecha_pago, medio_pago, monto, estado
+                ) VALUES (%s, %s, '2026-12-21', 'efectivo', 100.00, 'anulado');
+                """,
+                (compra_id, user_id),
+            )
+
+        cur.execute(
+            """
+            INSERT INTO pagos_compra (compra_id, usuario_id, fecha_pago, medio_pago, monto)
+            VALUES (%s, %s, '2026-12-21', 'transferencia', 400.00);
+            """,
+            (compra_id, user_id),
+        )
+
+        with pytest.raises(pg_errors.ForeignKeyViolation), conn.transaction():
+            cur.execute("DELETE FROM compras WHERE id = %s;", (compra_id,))

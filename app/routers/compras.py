@@ -17,11 +17,17 @@ from app.schemas.compras import (
     CompraDetalleResponse,
     CompraResponse,
     ComprasPageResponse,
+    ComprasResumenPagosResponse,
     EstadoCompra,
+    EstadoPagoFiltro,
     LoteDesposteCreate,
     LoteDesposteDetalleResponse,
     LoteDesposteResponse,
     LotesDespostePageResponse,
+    PagoCompraAnularRequest,
+    PagoCompraAnularResponse,
+    PagoCompraCreate,
+    PagoCompraRegistrarResponse,
 )
 from app.services import compras_service
 
@@ -38,17 +44,21 @@ def listar_compras(
     proveedor_id: Annotated[int | None, Query(gt=0)] = None,
     tipo_comprobante: Annotated[str | None, Query(min_length=1, max_length=20)] = None,
     estado: Annotated[EstadoCompra | None, Query()] = None,
+    estado_pago: Annotated[EstadoPagoFiltro | None, Query()] = None,
+    solo_vencidas: Annotated[bool, Query()] = False,
     fecha_desde: Annotated[date | None, Query()] = None,
     fecha_hasta: Annotated[date | None, Query()] = None,
     buscar: Annotated[str | None, Query(min_length=1, max_length=60)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    """Lista facturas de compra paginadas con filtros operativos (solo Admin)."""
+    """Lista facturas de compra paginadas con filtros operativos y de pago (solo Admin)."""
     return compras_service.listar_compras(
         proveedor_id=proveedor_id,
         tipo_comprobante=tipo_comprobante,
         estado=estado,
+        estado_pago=estado_pago,
+        solo_vencidas=solo_vencidas,
         fecha_desde=fecha_desde,
         fecha_hasta=fecha_hasta,
         buscar=buscar,
@@ -70,6 +80,15 @@ def crear_compra(datos: CompraCreate, request: Request, admin: AdminUser):
         usuario_id=admin["id"],
         ip_origen=request.client.host if request.client else None,
     )
+
+
+@router.get(
+    "/resumen-pagos",
+    response_model=ComprasResumenPagosResponse,
+)
+def obtener_resumen_pagos(_: AdminUser):
+    """Devuelve totales pendientes, parciales y vencidos de compras activas (solo Admin)."""
+    return compras_service.obtener_resumen_pagos_compras()
 
 
 @router.get("/desposte", response_model=LotesDespostePageResponse, responses=BAD_REQUEST_RESPONSE)
@@ -128,7 +147,7 @@ def obtener_compra(
     compra_id: Annotated[int, Path(gt=0)],
     _: AdminUser,
 ):
-    """Obtiene el detalle fiscal y los ítems de una compra (solo Admin)."""
+    """Obtiene el detalle fiscal, los ítems y el historial de pagos de una compra (solo Admin)."""
     return compras_service.obtener_compra_detalle(compra_id)
 
 
@@ -143,9 +162,52 @@ def anular_compra(
     request: Request,
     admin: AdminUser,
 ):
-    """Anula una compra activa, descuenta stock y deja registro de auditoría (solo Admin)."""
+    """Anula una compra activa sin despostes ni pagos activos (solo Admin)."""
     return compras_service.anular_compra(
         compra_id,
+        datos.motivo,
+        usuario_id=admin["id"],
+        ip_origen=request.client.host if request.client else None,
+    )
+
+
+@router.post(
+    "/{compra_id}/pagos",
+    response_model=PagoCompraRegistrarResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={**BAD_REQUEST_RESPONSE, **NOT_FOUND_RESPONSE, **CONFLICT_RESPONSE},
+)
+def registrar_pago_compra(
+    compra_id: Annotated[int, Path(gt=0)],
+    datos: PagoCompraCreate,
+    request: Request,
+    admin: AdminUser,
+):
+    """Registra un pago total o parcial sobre una compra activa (solo Admin)."""
+    return compras_service.registrar_pago_compra(
+        compra_id,
+        datos,
+        usuario_id=admin["id"],
+        ip_origen=request.client.host if request.client else None,
+    )
+
+
+@router.post(
+    "/{compra_id}/pagos/{pago_id}/anular",
+    response_model=PagoCompraAnularResponse,
+    responses={**BAD_REQUEST_RESPONSE, **NOT_FOUND_RESPONSE, **CONFLICT_RESPONSE},
+)
+def anular_pago_compra(
+    compra_id: Annotated[int, Path(gt=0)],
+    pago_id: Annotated[int, Path(gt=0)],
+    datos: PagoCompraAnularRequest,
+    request: Request,
+    admin: AdminUser,
+):
+    """Anula lógicamente un pago registrado en una compra (solo Admin)."""
+    return compras_service.anular_pago_compra(
+        compra_id,
+        pago_id,
         datos.motivo,
         usuario_id=admin["id"],
         ip_origen=request.client.host if request.client else None,

@@ -1723,7 +1723,7 @@
           "Compras y Desposte"
         ],
         "summary": "Listar Compras",
-        "description": "Lista facturas de compra paginadas con filtros operativos (solo Admin).",
+        "description": "Lista facturas de compra paginadas con filtros operativos y de pago (solo Admin).",
         "operationId": "listar_compras_compras_get",
         "security": [
           {
@@ -1784,6 +1784,37 @@
                 }
               ],
               "title": "Estado"
+            }
+          },
+          {
+            "name": "estado_pago",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pendiente",
+                    "parcial",
+                    "pagada"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Estado Pago"
+            }
+          },
+          {
+            "name": "solo_vencidas",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Solo Vencidas"
             }
           },
           {
@@ -2009,6 +2040,53 @@
             }
           }
         }
+      }
+    },
+    "/compras/resumen-pagos": {
+      "get": {
+        "tags": [
+          "Compras y Desposte"
+        ],
+        "summary": "Obtener Resumen Pagos",
+        "description": "Devuelve totales pendientes, parciales y vencidos de compras activas (solo Admin).",
+        "operationId": "obtener_resumen_pagos_compras_resumen_pagos_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComprasResumenPagosResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/compras/desposte": {
@@ -2324,7 +2402,7 @@
           "Compras y Desposte"
         ],
         "summary": "Obtener Compra",
-        "description": "Obtiene el detalle fiscal y los ítems de una compra (solo Admin).",
+        "description": "Obtiene el detalle fiscal, los ítems y el historial de pagos de una compra (solo Admin).",
         "operationId": "obtener_compra_compras__compra_id__get",
         "security": [
           {
@@ -2403,7 +2481,7 @@
           "Compras y Desposte"
         ],
         "summary": "Anular Compra",
-        "description": "Anula una compra activa, descuenta stock y deja registro de auditoría (solo Admin).",
+        "description": "Anula una compra activa sin despostes ni pagos activos (solo Admin).",
         "operationId": "anular_compra_compras__compra_id__anular_post",
         "security": [
           {
@@ -2439,6 +2517,234 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CompraAnularResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de unicidad, estado o clave de idempotencia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/compras/{compra_id}/pagos": {
+      "post": {
+        "tags": [
+          "Compras y Desposte"
+        ],
+        "summary": "Registrar Pago Compra",
+        "description": "Registra un pago total o parcial sobre una compra activa (solo Admin).",
+        "operationId": "registrar_pago_compra_compras__compra_id__pagos_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "compra_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "title": "Compra Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PagoCompraCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PagoCompraRegistrarResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicto de unicidad, estado o clave de idempotencia.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/compras/{compra_id}/pagos/{pago_id}/anular": {
+      "post": {
+        "tags": [
+          "Compras y Desposte"
+        ],
+        "summary": "Anular Pago Compra",
+        "description": "Anula lógicamente un pago registrado en una compra (solo Admin).",
+        "operationId": "anular_pago_compra_compras__compra_id__pagos__pago_id__anular_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "compra_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "title": "Compra Id"
+            }
+          },
+          {
+            "name": "pago_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "title": "Pago Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PagoCompraAnularRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PagoCompraAnularResponse"
                 }
               }
             }
@@ -6481,6 +6787,18 @@
             "format": "date",
             "title": "Fecha Compra"
           },
+          "fecha_vencimiento": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fecha Vencimiento"
+          },
           "subtotal_neto": {
             "anyOf": [
               {
@@ -6551,6 +6869,17 @@
             "title": "Actualizar Precios Venta",
             "default": true
           },
+          "pago_inicial": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PagoCompraCreate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Si se omite, la factura se registra como pendiente de pago."
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ItemCompraInput"
@@ -6606,6 +6935,18 @@
             "format": "date",
             "title": "Fecha Compra"
           },
+          "fecha_vencimiento": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fecha Vencimiento"
+          },
           "subtotal_neto": {
             "type": "string",
             "title": "Subtotal Neto"
@@ -6625,6 +6966,32 @@
           "total_factura": {
             "type": "string",
             "title": "Total Factura"
+          },
+          "monto_pagado": {
+            "type": "string",
+            "title": "Monto Pagado"
+          },
+          "saldo_pendiente": {
+            "type": "string",
+            "title": "Saldo Pendiente"
+          },
+          "estado_pago": {
+            "type": "string",
+            "enum": [
+              "pendiente",
+              "parcial",
+              "pagada",
+              "no_aplica"
+            ],
+            "title": "Estado Pago"
+          },
+          "esta_vencida": {
+            "type": "boolean",
+            "title": "Esta Vencida"
+          },
+          "cantidad_pagos": {
+            "type": "integer",
+            "title": "Cantidad Pagos"
           },
           "estado": {
             "type": "string",
@@ -6694,6 +7061,13 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "pagos": {
+            "items": {
+              "$ref": "#/components/schemas/PagoCompraResponse"
+            },
+            "type": "array",
+            "title": "Pagos"
           }
         },
         "type": "object",
@@ -6711,10 +7085,16 @@
           "percepciones_iva_iibb",
           "impuestos_internos",
           "total_factura",
+          "monto_pagado",
+          "saldo_pendiente",
+          "estado_pago",
+          "esta_vencida",
+          "cantidad_pagos",
           "estado",
           "cantidad_items",
           "creado_en",
-          "items"
+          "items",
+          "pagos"
         ],
         "title": "CompraDetalleResponse"
       },
@@ -6751,9 +7131,39 @@
             "format": "date",
             "title": "Fecha Compra"
           },
+          "fecha_vencimiento": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fecha Vencimiento"
+          },
           "total_factura": {
             "type": "string",
             "title": "Total Factura"
+          },
+          "monto_pagado": {
+            "type": "string",
+            "title": "Monto Pagado"
+          },
+          "saldo_pendiente": {
+            "type": "string",
+            "title": "Saldo Pendiente"
+          },
+          "estado_pago": {
+            "type": "string",
+            "enum": [
+              "pendiente",
+              "parcial",
+              "pagada",
+              "no_aplica"
+            ],
+            "title": "Estado Pago"
           },
           "estado": {
             "type": "string",
@@ -6774,6 +7184,9 @@
           "numero_comprobante",
           "fecha_compra",
           "total_factura",
+          "monto_pagado",
+          "saldo_pendiente",
+          "estado_pago",
           "estado",
           "creado_en"
         ],
@@ -6814,6 +7227,18 @@
             "format": "date",
             "title": "Fecha Compra"
           },
+          "fecha_vencimiento": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fecha Vencimiento"
+          },
           "subtotal_neto": {
             "type": "string",
             "title": "Subtotal Neto"
@@ -6833,6 +7258,32 @@
           "total_factura": {
             "type": "string",
             "title": "Total Factura"
+          },
+          "monto_pagado": {
+            "type": "string",
+            "title": "Monto Pagado"
+          },
+          "saldo_pendiente": {
+            "type": "string",
+            "title": "Saldo Pendiente"
+          },
+          "estado_pago": {
+            "type": "string",
+            "enum": [
+              "pendiente",
+              "parcial",
+              "pagada",
+              "no_aplica"
+            ],
+            "title": "Estado Pago"
+          },
+          "esta_vencida": {
+            "type": "boolean",
+            "title": "Esta Vencida"
+          },
+          "cantidad_pagos": {
+            "type": "integer",
+            "title": "Cantidad Pagos"
           },
           "estado": {
             "type": "string",
@@ -6867,6 +7318,11 @@
           "percepciones_iva_iibb",
           "impuestos_internos",
           "total_factura",
+          "monto_pagado",
+          "saldo_pendiente",
+          "estado_pago",
+          "esta_vencida",
+          "cantidad_pagos",
           "estado",
           "cantidad_items",
           "creado_en"
@@ -6908,6 +7364,44 @@
           "has_more"
         ],
         "title": "ComprasPageResponse"
+      },
+      "ComprasResumenPagosResponse": {
+        "properties": {
+          "total_saldo_pendiente": {
+            "type": "string",
+            "title": "Total Saldo Pendiente"
+          },
+          "cantidad_pendientes": {
+            "type": "integer",
+            "title": "Cantidad Pendientes"
+          },
+          "cantidad_parciales": {
+            "type": "integer",
+            "title": "Cantidad Parciales"
+          },
+          "cantidad_con_saldo": {
+            "type": "integer",
+            "title": "Cantidad Con Saldo"
+          },
+          "total_vencido": {
+            "type": "string",
+            "title": "Total Vencido"
+          },
+          "cantidad_vencidas": {
+            "type": "integer",
+            "title": "Cantidad Vencidas"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total_saldo_pendiente",
+          "cantidad_pendientes",
+          "cantidad_parciales",
+          "cantidad_con_saldo",
+          "total_vencido",
+          "cantidad_vencidas"
+        ],
+        "title": "ComprasResumenPagosResponse"
       },
       "CorteDesposteInput": {
         "properties": {
@@ -9146,6 +9640,433 @@
           "creado_en"
         ],
         "title": "OperadorResponse"
+      },
+      "PagoCompraAnularRequest": {
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "maxLength": 250,
+            "minLength": 5,
+            "title": "Motivo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "motivo"
+        ],
+        "title": "PagoCompraAnularRequest"
+      },
+      "PagoCompraAnularResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "compra_id": {
+            "type": "integer",
+            "title": "Compra Id"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "activo",
+              "anulado"
+            ],
+            "title": "Estado"
+          },
+          "anulado_por": {
+            "type": "integer",
+            "title": "Anulado Por"
+          },
+          "motivo_anulacion": {
+            "type": "string",
+            "title": "Motivo Anulacion"
+          },
+          "monto_pagado_compra": {
+            "type": "string",
+            "title": "Monto Pagado Compra"
+          },
+          "saldo_pendiente_compra": {
+            "type": "string",
+            "title": "Saldo Pendiente Compra"
+          },
+          "estado_pago_compra": {
+            "type": "string",
+            "enum": [
+              "pendiente",
+              "parcial",
+              "pagada",
+              "no_aplica"
+            ],
+            "title": "Estado Pago Compra"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "compra_id",
+          "estado",
+          "anulado_por",
+          "motivo_anulacion",
+          "monto_pagado_compra",
+          "saldo_pendiente_compra",
+          "estado_pago_compra"
+        ],
+        "title": "PagoCompraAnularResponse"
+      },
+      "PagoCompraCreate": {
+        "properties": {
+          "monto": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Monto",
+            "description": "Importe abonado al proveedor (total o parcial)."
+          },
+          "fecha_pago": {
+            "type": "string",
+            "format": "date",
+            "title": "Fecha Pago"
+          },
+          "medio_pago": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "transferencia",
+              "debito",
+              "credito",
+              "cheque",
+              "otro"
+            ],
+            "title": "Medio Pago"
+          },
+          "referencia": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referencia",
+            "description": "N° de transferencia, recibo, cheque o comprobante (opcional)."
+          },
+          "observacion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 250
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observacion"
+          }
+        },
+        "type": "object",
+        "required": [
+          "monto",
+          "medio_pago"
+        ],
+        "title": "PagoCompraCreate"
+      },
+      "PagoCompraRegistrarResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "compra_id": {
+            "type": "integer",
+            "title": "Compra Id"
+          },
+          "usuario_id": {
+            "type": "integer",
+            "title": "Usuario Id"
+          },
+          "usuario_username": {
+            "type": "string",
+            "title": "Usuario Username"
+          },
+          "fecha_pago": {
+            "type": "string",
+            "format": "date",
+            "title": "Fecha Pago"
+          },
+          "medio_pago": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "transferencia",
+              "debito",
+              "credito",
+              "cheque",
+              "otro"
+            ],
+            "title": "Medio Pago"
+          },
+          "monto": {
+            "type": "string",
+            "title": "Monto"
+          },
+          "referencia": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referencia"
+          },
+          "observacion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observacion"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "activo",
+              "anulado"
+            ],
+            "title": "Estado"
+          },
+          "anulado_por": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anulado Por"
+          },
+          "anulado_por_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anulado Por Username"
+          },
+          "anulado_en": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anulado En"
+          },
+          "motivo_anulacion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo Anulacion"
+          },
+          "creado_en": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Creado En"
+          },
+          "monto_pagado_compra": {
+            "type": "string",
+            "title": "Monto Pagado Compra"
+          },
+          "saldo_pendiente_compra": {
+            "type": "string",
+            "title": "Saldo Pendiente Compra"
+          },
+          "estado_pago_compra": {
+            "type": "string",
+            "enum": [
+              "pendiente",
+              "parcial",
+              "pagada",
+              "no_aplica"
+            ],
+            "title": "Estado Pago Compra"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "compra_id",
+          "usuario_id",
+          "usuario_username",
+          "fecha_pago",
+          "medio_pago",
+          "monto",
+          "estado",
+          "creado_en",
+          "monto_pagado_compra",
+          "saldo_pendiente_compra",
+          "estado_pago_compra"
+        ],
+        "title": "PagoCompraRegistrarResponse"
+      },
+      "PagoCompraResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "compra_id": {
+            "type": "integer",
+            "title": "Compra Id"
+          },
+          "usuario_id": {
+            "type": "integer",
+            "title": "Usuario Id"
+          },
+          "usuario_username": {
+            "type": "string",
+            "title": "Usuario Username"
+          },
+          "fecha_pago": {
+            "type": "string",
+            "format": "date",
+            "title": "Fecha Pago"
+          },
+          "medio_pago": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "transferencia",
+              "debito",
+              "credito",
+              "cheque",
+              "otro"
+            ],
+            "title": "Medio Pago"
+          },
+          "monto": {
+            "type": "string",
+            "title": "Monto"
+          },
+          "referencia": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referencia"
+          },
+          "observacion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observacion"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "activo",
+              "anulado"
+            ],
+            "title": "Estado"
+          },
+          "anulado_por": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anulado Por"
+          },
+          "anulado_por_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anulado Por Username"
+          },
+          "anulado_en": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anulado En"
+          },
+          "motivo_anulacion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo Anulacion"
+          },
+          "creado_en": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Creado En"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "compra_id",
+          "usuario_id",
+          "usuario_username",
+          "fecha_pago",
+          "medio_pago",
+          "monto",
+          "estado",
+          "creado_en"
+        ],
+        "title": "PagoCompraResponse"
       },
       "PagoCotizacionInput": {
         "properties": {
