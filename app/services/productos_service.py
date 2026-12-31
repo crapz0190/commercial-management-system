@@ -9,6 +9,7 @@ from app.core.exceptions import AppError, BusinessRuleError, ConflictError, NotF
 from app.core.security import registrar_auditoria
 from app.database import get_db_cursor
 from app.schemas.productos import ProductoCreate, ProductoUpdate
+from app.services.pricing_service import calcular_markup_equivalente, resolver_margen
 
 _COLUMNAS_PUBLICAS = (
     "id",
@@ -27,7 +28,12 @@ _COLUMNAS_PUBLICAS = (
     "activo",
     "actualizado_en",
 )
-_COLUMNAS_ADMIN = (*_COLUMNAS_PUBLICAS, "costo_unitario_actual", "margen_objetivo_pct")
+_COLUMNAS_ADMIN = (
+    *_COLUMNAS_PUBLICAS,
+    "costo_unitario_actual",
+    "margen_objetivo_pct",
+    "auto_actualizar_precio",
+)
 _CAMPOS_ACTUALIZABLES = frozenset(
     {
         "codigo_barras",
@@ -37,6 +43,7 @@ _CAMPOS_ACTUALIZABLES = frozenset(
         "proveedor_id",
         "alicuota_iva",
         "margen_objetivo_pct",
+        "auto_actualizar_precio",
         "precio_minorista",
         "precio_mayorista",
         "costo_unitario_actual",
@@ -51,9 +58,28 @@ def _escapar_like(valor: str) -> str:
     return valor.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _cols_sql(incluir_costos: bool) -> sql.Composed:
+def _cols_sql(incluir_costos: bool, *, alias: str | None = None) -> sql.Composed:
     cols = _COLUMNAS_ADMIN if incluir_costos else _COLUMNAS_PUBLICAS
+    if alias is not None:
+        return sql.SQL(", ").join(sql.Identifier(alias, c) for c in cols)
     return sql.SQL(", ").join(sql.Identifier(c) for c in cols)
+
+
+def _enriquecer_producto_admin(row: dict[str, Any]) -> dict[str, Any]:
+    regla = resolver_margen(
+        producto_margen_pct=(
+            Decimal(row["margen_objetivo_pct"])
+            if row["margen_objetivo_pct"] is not None
+            else None
+        ),
+        categoria_margen_pct=Decimal(row["categoria_margen_default_pct"]),
+    )
+    return {
+        **row,
+        "margen_efectivo_pct": regla.margen_pct,
+        "origen_margen": regla.origen,
+        "recargo_equivalente_pct": calcular_markup_equivalente(regla.margen_pct),
+    }
 
 
 def _validar_digito_control_ean13(codigo: str) -> bool:
@@ -98,15 +124,22 @@ def escanear_codigo(
     """Resuelve un escaneo en caja: EAN-13, código interno (INT-xxx) o etiqueta de balanza."""
     limpio = codigo.strip()
     balanza = parsear_etiqueta_balanza(limpio)
-    cols = _cols_sql(incluir_costos)
     settings = get_settings()
 
     with get_db_cursor() as cur:
         if balanza:
-            query = sql.SQL(
-                "SELECT {cols} FROM productos "
-                "WHERE activo = TRUE AND plu_balanza = ANY(%s) LIMIT 1;"
-            ).format(cols=cols)
+            if incluir_costos:
+                query = sql.SQL(
+                    "SELECT {cols}, c.margen_default_pct AS categoria_margen_default_pct "
+                    "FROM productos p "
+                    "JOIN categorias c ON c.id = p.categoria_id "
+                    "WHERE p.activo = TRUE AND p.plu_balanza = ANY(%s) LIMIT 1;"
+                ).format(cols=_cols_sql(True, alias="p"))
+            else:
+                query = sql.SQL(
+                    "SELECT {cols} FROM productos "
+                    "WHERE activo = TRUE AND plu_balanza = ANY(%s) LIMIT 1;"
+                ).format(cols=_cols_sql(False))
             cur.execute(query, (list(balanza["plu_candidatos"]),))
             producto = cur.fetchone()
             if not producto:
@@ -114,6 +147,8 @@ def escanear_codigo(
                     f"No se encontró producto activo para PLU '{balanza['plu_raw']}'.",
                     code="PRODUCT_NOT_FOUND",
                 )
+            if incluir_costos:
+                producto = _enriquecer_producto_admin(producto)
 
             precio_kg = Decimal(
                 producto["precio_mayorista"]
@@ -149,10 +184,18 @@ def escanear_codigo(
                 "subtotal_estimado": subtotal,
             }
 
-        query_directa = sql.SQL(
-            "SELECT {cols} FROM productos "
-            "WHERE activo = TRUE AND (codigo_barras = %s OR plu_balanza = %s) LIMIT 1;"
-        ).format(cols=cols)
+        if incluir_costos:
+            query_directa = sql.SQL(
+                "SELECT {cols}, c.margen_default_pct AS categoria_margen_default_pct "
+                "FROM productos p "
+                "JOIN categorias c ON c.id = p.categoria_id "
+                "WHERE p.activo = TRUE AND (p.codigo_barras = %s OR p.plu_balanza = %s) LIMIT 1;"
+            ).format(cols=_cols_sql(True, alias="p"))
+        else:
+            query_directa = sql.SQL(
+                "SELECT {cols} FROM productos "
+                "WHERE activo = TRUE AND (codigo_barras = %s OR plu_balanza = %s) LIMIT 1;"
+            ).format(cols=_cols_sql(False))
         cur.execute(query_directa, (limpio, limpio))
         producto = cur.fetchone()
         if not producto:
@@ -160,6 +203,8 @@ def escanear_codigo(
                 f"Producto no encontrado para el código '{limpio}'.",
                 code="PRODUCT_NOT_FOUND",
             )
+        if incluir_costos:
+            producto = _enriquecer_producto_admin(producto)
 
         precio_unit = Decimal(
             producto["precio_mayorista"]
@@ -186,32 +231,41 @@ def listar_productos(
     params: list[Any] = []
 
     if solo_activos:
-        condiciones.append(sql.SQL("activo = TRUE"))
+        condiciones.append(sql.SQL("p.activo = TRUE"))
     if buscar:
         limpio = buscar.strip()
         if limpio:
             condiciones.append(
                 sql.SQL(
-                    r"(nombre ILIKE %s ESCAPE '\' OR codigo_barras = %s OR plu_balanza = %s)"
+                    r"(p.nombre ILIKE %s ESCAPE '\' OR p.codigo_barras = %s OR p.plu_balanza = %s)"
                 )
             )
             params.extend([f"%{_escapar_like(limpio)}%", limpio, limpio])
-
 
     where_sql = (
         sql.SQL("WHERE {}").format(sql.SQL(" AND ").join(condiciones))
         if condiciones
         else sql.SQL("")
     )
-    query = sql.SQL("SELECT {cols} FROM productos {where} ORDER BY nombre ASC LIMIT %s;").format(
-        cols=_cols_sql(incluir_costos),
-        where=where_sql,
-    )
+    if incluir_costos:
+        query = sql.SQL(
+            "SELECT {cols}, c.margen_default_pct AS categoria_margen_default_pct "
+            "FROM productos p "
+            "JOIN categorias c ON c.id = p.categoria_id "
+            "{where} ORDER BY p.nombre ASC LIMIT %s;"
+        ).format(cols=_cols_sql(True, alias="p"), where=where_sql)
+    else:
+        query = sql.SQL(
+            "SELECT {cols} FROM productos p {where} ORDER BY p.nombre ASC LIMIT %s;"
+        ).format(cols=_cols_sql(False, alias="p"), where=where_sql)
     params.append(limite)
 
     with get_db_cursor() as cur:
         cur.execute(query, params)
-        return cur.fetchall()
+        filas = cur.fetchall()
+        if incluir_costos:
+            return [_enriquecer_producto_admin(fila) for fila in filas]
+        return filas
 
 
 def obtener_producto(
@@ -220,11 +274,18 @@ def obtener_producto(
     solo_activo: bool = False,
     incluir_costos: bool = False,
 ) -> dict[str, Any]:
-    filtro_activo = sql.SQL(" AND activo = TRUE") if solo_activo else sql.SQL("")
-    query = sql.SQL("SELECT {cols} FROM productos WHERE id = %s{filtro};").format(
-        cols=_cols_sql(incluir_costos),
-        filtro=filtro_activo,
-    )
+    filtro_activo = sql.SQL(" AND p.activo = TRUE") if solo_activo else sql.SQL("")
+    if incluir_costos:
+        query = sql.SQL(
+            "SELECT {cols}, c.margen_default_pct AS categoria_margen_default_pct "
+            "FROM productos p "
+            "JOIN categorias c ON c.id = p.categoria_id "
+            "WHERE p.id = %s{filtro};"
+        ).format(cols=_cols_sql(True, alias="p"), filtro=filtro_activo)
+    else:
+        query = sql.SQL(
+            "SELECT {cols} FROM productos p WHERE p.id = %s{filtro};"
+        ).format(cols=_cols_sql(False, alias="p"), filtro=filtro_activo)
     with get_db_cursor() as cur:
         cur.execute(query, (producto_id,))
         producto = cur.fetchone()
@@ -233,6 +294,8 @@ def obtener_producto(
             f"Producto id={producto_id} no encontrado.",
             code="PRODUCT_NOT_FOUND",
         )
+    if incluir_costos:
+        return _enriquecer_producto_admin(producto)
     return producto
 
 
@@ -244,15 +307,26 @@ def crear_producto(
     cols = _cols_sql(True)
     try:
         with get_db_cursor() as cur:
+            cur.execute(
+                "SELECT margen_default_pct FROM categorias WHERE id = %s FOR SHARE;",
+                (datos.categoria_id,),
+            )
+            cat = cur.fetchone()
+            if not cat:
+                raise NotFoundError(
+                    f"Categoría id={datos.categoria_id} no encontrada.",
+                    code="CATEGORY_NOT_FOUND",
+                )
+
             query = sql.SQL(
                 """
                 INSERT INTO productos (
                     codigo_barras, plu_balanza, nombre, categoria_id, proveedor_id,
                     tipo_unidad, costo_unitario_actual, alicuota_iva, margen_objetivo_pct,
-                    precio_minorista, precio_mayorista, stock_actual, stock_minimo,
-                    aplica_descuento_medio_pago
+                    auto_actualizar_precio, precio_minorista, precio_mayorista,
+                    stock_actual, stock_minimo, aplica_descuento_medio_pago
                 ) VALUES (
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
                 )
                 RETURNING {cols};
                 """
@@ -269,6 +343,7 @@ def crear_producto(
                     datos.costo_unitario_actual,
                     datos.alicuota_iva,
                     datos.margen_objetivo_pct,
+                    datos.auto_actualizar_precio,
                     datos.precio_minorista,
                     datos.precio_mayorista,
                     datos.stock_actual,
@@ -289,10 +364,14 @@ def crear_producto(
                     "nombre": creado["nombre"],
                     "codigo_barras": creado["codigo_barras"],
                     "plu_balanza": creado["plu_balanza"],
+                    "margen_objetivo_pct": _valor_auditoria(creado["margen_objetivo_pct"]),
+                    "auto_actualizar_precio": creado["auto_actualizar_precio"],
                 },
                 ip_origen=ip_origen,
             )
-            return creado
+            return _enriquecer_producto_admin(
+                {**creado, "categoria_margen_default_pct": cat["margen_default_pct"]}
+            )
     except pg_errors.UniqueViolation as exc:
         raise ConflictError(
             "Ya existe un producto con ese codigo_barras o plu_balanza.",
@@ -315,8 +394,11 @@ def actualizar_producto(
     try:
         with get_db_cursor() as cur:
             select_query = sql.SQL(
-                "SELECT {cols} FROM productos WHERE id = %s FOR UPDATE;"
-            ).format(cols=cols)
+                "SELECT {cols}, c.margen_default_pct AS categoria_margen_default_pct "
+                "FROM productos p "
+                "JOIN categorias c ON c.id = p.categoria_id "
+                "WHERE p.id = %s FOR UPDATE OF p;"
+            ).format(cols=_cols_sql(True, alias="p"))
             cur.execute(select_query, (producto_id,))
             actual = cur.fetchone()
             if not actual:
@@ -328,7 +410,21 @@ def actualizar_producto(
             raw_campos = datos.model_dump(exclude_unset=True, exclude={"motivo_cambio"})
             campos = {k: v for k, v in raw_campos.items() if k in _CAMPOS_ACTUALIZABLES}
             if not campos:
-                return actual
+                return _enriquecer_producto_admin(actual)
+
+            categoria_margen_pct = actual["categoria_margen_default_pct"]
+            if "categoria_id" in campos:
+                cur.execute(
+                    "SELECT margen_default_pct FROM categorias WHERE id = %s FOR SHARE;",
+                    (campos["categoria_id"],),
+                )
+                cat = cur.fetchone()
+                if not cat:
+                    raise NotFoundError(
+                        f"Categoría id={campos['categoria_id']} no encontrada.",
+                        code="CATEGORY_NOT_FOUND",
+                    )
+                categoria_margen_pct = cat["margen_default_pct"]
 
             codigo_final = (
                 campos["codigo_barras"] if "codigo_barras" in campos else actual["codigo_barras"]
@@ -405,10 +501,12 @@ def actualizar_producto(
                 },
                 ip_origen=ip_origen,
             )
-            return actualizado
+            return _enriquecer_producto_admin(
+                {**actualizado, "categoria_margen_default_pct": categoria_margen_pct}
+            )
     except pg_errors.UniqueViolation as exc:
         raise ConflictError(
             "Ya existe un producto con ese codigo_barras o plu_balanza.",
             code="PRODUCT_ALREADY_EXISTS",
         ) from exc
-
+        

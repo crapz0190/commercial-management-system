@@ -4,7 +4,10 @@ import pytest
 
 from app.core.exceptions import BusinessRuleError
 from app.schemas.ventas import ItemVentaInput
-from app.services.compras_service import _calcular_precio_venta_margen, _redondear_multiplo
+from app.services.pricing_service import (
+    calcular_precio_venta_margen,
+    redondear_multiplo,
+)
 from app.services.productos_service import parsear_etiqueta_balanza
 from app.services.ventas_service import (
     _agrupar_items,
@@ -44,9 +47,9 @@ def test_balanza_codigos_invalidos_devuelven_none(codigo: str) -> None:
 
 
 def test_redondeo_comercial_multiplo_50() -> None:
-    assert _redondear_multiplo(Decimal("2034.34"), 50) == Decimal("2050")
-    assert _redondear_multiplo(Decimal("2000.00"), 50) == Decimal("2000")
-    assert _redondear_multiplo(Decimal("2034.345"), 1) == Decimal("2034.35")
+    assert redondear_multiplo(Decimal("2034.34"), 50) == Decimal("2050")
+    assert redondear_multiplo(Decimal("2000.00"), 50) == Decimal("2000")
+    assert redondear_multiplo(Decimal("2034.345"), 1) == Decimal("2034.35")
 
 
 @pytest.mark.parametrize(
@@ -58,7 +61,7 @@ def test_redondeo_comercial_multiplo_50() -> None:
     ],
 )
 def test_margen_sobre_venta_hu06(margen: Decimal, esperado: Decimal) -> None:
-    precio = _calcular_precio_venta_margen(
+    _, precio = calcular_precio_venta_margen(
         costo_neto=Decimal("12820.51"),
         margen_pct=margen,
         alicuota_iva_pct=Decimal("10.50"),
@@ -70,7 +73,7 @@ def test_margen_sobre_venta_hu06(margen: Decimal, esperado: Decimal) -> None:
 @pytest.mark.parametrize("margen", [Decimal("100"), Decimal("-100")])
 def test_margen_sobre_venta_fuera_de_rango(margen: Decimal) -> None:
     with pytest.raises(BusinessRuleError) as exc_info:
-        _calcular_precio_venta_margen(Decimal("1000"), margen, Decimal("21"), 50)
+        calcular_precio_venta_margen(Decimal("1000"), margen, Decimal("21"), 50)
     assert exc_info.value.code == "INVALID_MARGIN"
 
 

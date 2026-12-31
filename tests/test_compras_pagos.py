@@ -76,6 +76,8 @@ class _FakeComprasDB:
                 "nombre": "Yerba Test 1kg",
                 "costo_unitario_actual": Decimal("100.00"),
                 "margen_objetivo_pct": Decimal("30.00"),
+                "categoria_margen_default_pct": Decimal("30.00"),
+                "auto_actualizar_precio": True,
                 "alicuota_iva": Decimal("21.00"),
                 "precio_minorista": Decimal("200.00"),
                 "precio_mayorista": None,
@@ -102,7 +104,7 @@ class _FakeComprasCursor:
         self._row = None
         self._rows = []
 
-        if q.startswith("SELECT id, nombre, costo_unitario_actual"):
+        if q.startswith("SELECT p.id, p.nombre, p.costo_unitario_actual"):
             ids = set(params[0])
             self._rows = [
                 dict(self._db.productos[pid])

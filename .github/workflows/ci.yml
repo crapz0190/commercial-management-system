@@ -83,6 +83,8 @@ jobs:
           psql -h localhost -U postgres -d gestion_comercial_test -v ON_ERROR_STOP=1 \
             -f database/migrations/006_compras_pagos_parciales.sql
           psql -h localhost -U postgres -d gestion_comercial_test -v ON_ERROR_STOP=1 \
+            -f database/migrations/007_pricing_herencia_categorias.sql
+          psql -h localhost -U postgres -d gestion_comercial_test -v ON_ERROR_STOP=1 \
             -f database/views_analiticas.sql
 
       - name: Pytest (unitarios, contratos y DB)
