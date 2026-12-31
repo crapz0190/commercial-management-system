@@ -588,3 +588,94 @@ def test_pagos_compra_checks_y_fk_restrict(
 
         with pytest.raises(pg_errors.ForeignKeyViolation), conn.transaction():
             cur.execute("DELETE FROM compras WHERE id = %s;", (compra_id,))
+
+
+def test_migracion_007_pricing_herencia_categorias() -> None:
+    if not TEST_DB_URL:
+        pytest.skip("TEST_DATABASE_URL no definida")
+
+    with psycopg.connect(TEST_DB_URL) as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT column_name, is_nullable, data_type
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'productos'
+              AND column_name IN ('margen_objetivo_pct', 'auto_actualizar_precio');
+            """
+        )
+        columnas = {fila[0]: (fila[1], fila[2]) for fila in cur.fetchall()}
+        assert columnas == {
+            "margen_objetivo_pct": ("YES", "numeric"),
+            "auto_actualizar_precio": ("NO", "boolean"),
+        }
+
+        cur.execute(
+            """
+            SELECT conname
+            FROM pg_constraint
+            WHERE conname = 'chk_productos_margen_rango'
+              AND conrelid = 'public.productos'::regclass;
+            """
+        )
+        assert cur.fetchone() is not None
+
+        cur.execute(
+            """
+            SELECT indexdef
+            FROM pg_indexes
+            WHERE schemaname = 'public'
+              AND tablename = 'productos'
+              AND indexname = 'idx_productos_categoria_herencia';
+            """
+        )
+        row_idx = cur.fetchone()
+        assert row_idx is not None
+        idx_def = row_idx[0].upper()
+        assert "WHERE" in idx_def
+        assert "MARGEN_OBJETIVO_PCT IS NULL" in idx_def
+        assert "AUTO_ACTUALIZAR_PRECIO = TRUE" in idx_def
+
+
+def test_migracion_008_categorias_margen_check() -> None:
+    from decimal import Decimal
+
+    from psycopg.errors import CheckViolation
+
+    if not TEST_DB_URL:
+        pytest.skip("TEST_DATABASE_URL no definida")
+
+    with psycopg.connect(TEST_DB_URL, autocommit=False) as conn:
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT conname
+                    FROM pg_constraint
+                    WHERE conname = 'chk_categorias_margen_default_rango'
+                      AND conrelid = 'public.categorias'::regclass;
+                    """
+                )
+                assert cur.fetchone() is not None
+
+                for margen_invalido in (Decimal("-100.00"), Decimal("100.00")):
+                    with pytest.raises(CheckViolation), conn.transaction():
+                        cur.execute(
+                            """
+                            INSERT INTO categorias (nombre, margen_default_pct)
+                            VALUES (%s, %s);
+                            """,
+                            ("__test_margen_invalido__", margen_invalido),
+                        )
+
+                cur.execute(
+                    """
+                    INSERT INTO categorias (nombre, margen_default_pct)
+                    VALUES (%s, %s)
+                    RETURNING id;
+                    """,
+                    ("__test_margen_valido__", Decimal("-5.00")),
+                )
+                assert cur.fetchone() is not None
+        finally:
+            conn.rollback()
