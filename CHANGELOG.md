@@ -4,6 +4,31 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 
 ---
 
+## [Sin publicar]
+
+### Agregado
+
+- **Vencimientos y libro mayor de pagos parciales en compras (`database/migrations/006_compras_pagos_parciales.sql`):**
+  - Columna opcional `compras.fecha_vencimiento` (`DATE`) con constraint `chk_compras_fecha_vencimiento` (`fecha_vencimiento IS NULL OR fecha_vencimiento >= fecha_compra`).
+  - Tabla `pagos_compra` con clave foránea `ON DELETE RESTRICT` hacia `compras(id)`, baja lógica (`estado`: `activo`/`anulado`), trazabilidad de anulación (`anulado_por`, `anulado_en`, `motivo_anulacion`) y checks `chk_pagos_compra_medio_pago`, `chk_pagos_compra_monto`, `chk_pagos_compra_estado` y `chk_pagos_compra_estado_anulacion`.
+  - Cinco índices nuevos: `idx_pagos_compra_compra_activos`, `idx_pagos_compra_compra_fecha`, `idx_pagos_compra_fecha_activos`, `idx_pagos_compra_usuario` e `idx_compras_vencimiento_activas`.
+- **API y lógica de negocio de pagos de compras (`app/schemas/compras.py`, `app/services/compras_service.py`, `app/routers/compras.py`):**
+  - Nuevos endpoints protegidos para rol/vista `admin`: `GET /compras/resumen-pagos`, `POST /compras/{compra_id}/pagos` y `POST /compras/{compra_id}/pagos/{pago_id}/anular`.
+  - Soporte de `pago_inicial` opcional al registrar compras y filtros `estado_pago` (`pendiente`, `parcial`, `pagada`) y `solo_vencidas` en `GET /compras`.
+  - Cálculo de `estado_pago` (`pendiente`, `parcial`, `pagada`, `no_aplica`), `monto_pagado`, `saldo_pendiente` y `esta_vencida` en respuestas de compras.
+  - Bloqueos `FOR UPDATE` sobre `compras` y `pagos_compra`, rechazo de sobrepagos (`PAYMENT_EXCEEDS_BALANCE`), pagos sobre compras pagadas o anuladas (`PURCHASE_ALREADY_PAID`, `PURCHASE_VOIDED`), doble anulación (`PURCHASE_PAYMENT_ALREADY_VOIDED`) y anulación de compras con pagos activos (`PURCHASE_HAS_ACTIVE_PAYMENTS`).
+- **Tests (`tests/test_compras_pagos.py`, `tests/test_db_integration.py`):**
+  - 11 tests unitarios y de contrato HTTP que cubren OpenAPI, RBAC (`401`/`403`), validaciones Pydantic, bordes de `_calcular_estado_pago`, ciclo completo de pagos parciales/anulación/bloqueos y filtros SQL de `listar_compras`.
+  - 2 tests de integración PostgreSQL para la migración `006`: `test_migracion_006_columnas_constraints_e_indices` y `test_pagos_compra_checks_y_fk_restrict`.
+
+### Cambiado
+
+- **Contrato OpenAPI (`openapi.json`):** regenerado y sincronizado con los nuevos endpoints y esquemas de compras y pagos parciales.
+- **CI (`.github/workflows/ci.yml`):** incorporación de `database/migrations/006_compras_pagos_parciales.sql` en el paso de inicialización de PostgreSQL (junto con `005_promociones_lista_y_medios.sql`, ya presente en el workflow).
+- **Documentación (`README.md`, `CHANGELOG.md`):** actualización del listado de migraciones (`001`–`006`), reglas de negocio de pagos parciales y endpoints de compras.
+
+---
+
 ## [1.9.0] - 2026-12-27
 
 ### Agregado
