@@ -1,5 +1,5 @@
 from datetime import date
-from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from psycopg import errors as pg_errors
@@ -11,6 +11,10 @@ from app.core.exceptions import AppError, BusinessRuleError, ConflictError, NotF
 from app.core.security import registrar_auditoria
 from app.database import get_db_cursor
 from app.schemas.compras import CompraCreate, LoteDesposteCreate, PagoCompraCreate
+from app.services.pricing_service import (
+    calcular_precio_venta_margen,
+    evaluar_actualizacion_precio,
+)
 
 
 def _q2(valor: Decimal) -> Decimal:
@@ -29,31 +33,6 @@ def _calcular_estado_pago(
     if monto_pagado > Decimal("0.00"):
         return "parcial"
     return "pendiente"
-
-
-def _redondear_multiplo(precio: Decimal, multiplo: int) -> Decimal:
-    if multiplo <= 1:
-        return _q2(precio)
-    factor = Decimal(multiplo)
-    return (precio / factor).to_integral_value(rounding=ROUND_CEILING) * factor
-
-
-def _calcular_precio_venta_margen(
-    costo_neto: Decimal,
-    margen_pct: Decimal,
-    alicuota_iva_pct: Decimal,
-    multiplo_redondeo: int,
-) -> Decimal:
-    """Fórmula HU-06 (Margen sobre venta): (Costo / (1 - m)) * (1 + IVA), redondeado."""
-    if margen_pct <= Decimal("-100") or margen_pct >= Decimal("100"):
-        raise BusinessRuleError(
-            f"Margen sobre venta fuera de rango (-100, 100): {margen_pct}%.",
-            code="INVALID_MARGIN",
-        )
-    margen = margen_pct / Decimal("100")
-    iva = alicuota_iva_pct / Decimal("100")
-    precio_teorico = (costo_neto / (Decimal("1") - margen)) * (Decimal("1") + iva)
-    return _redondear_multiplo(precio_teorico, multiplo_redondeo)
 
 
 def registrar_compra(
@@ -87,16 +66,26 @@ def registrar_compra(
                 else Decimal("1.00")
             )
 
-            # Bloquear todos los productos ordenados por ID (evita deadlocks)
+            # Bloquear solo filas de productos ordenadas por ID (evita deadlocks
+            # y no serializa compras concurrentes de la misma categoría)
             ids_productos = sorted({item.producto_id for item in datos.items})
             cur.execute(
                 """
-                SELECT id, nombre, costo_unitario_actual, margen_objetivo_pct,
-                       alicuota_iva, precio_minorista, precio_mayorista
-                FROM productos
-                WHERE id = ANY(%s)
-                ORDER BY id ASC
-                FOR UPDATE;
+                SELECT
+                    p.id,
+                    p.nombre,
+                    p.costo_unitario_actual,
+                    p.margen_objetivo_pct,
+                    c.margen_default_pct AS categoria_margen_default_pct,
+                    p.auto_actualizar_precio,
+                    p.alicuota_iva,
+                    p.precio_minorista,
+                    p.precio_mayorista
+                FROM productos p
+                JOIN categorias c ON c.id = p.categoria_id
+                WHERE p.id = ANY(%s)
+                ORDER BY p.id ASC
+                FOR UPDATE OF p;
                 """,
                 (ids_productos,),
             )
@@ -138,6 +127,7 @@ def registrar_compra(
                 raise AppError("No se pudo recuperar la compra recién registrada.")
             compra_id = compra_row["id"]
 
+            precios_audit: list[dict[str, Any]] = []
             for item in datos.items:
                 prod = productos_db[item.producto_id]
                 costo_real = _q2(item.costo_unitario_facturado * factor_ajuste)
@@ -158,14 +148,35 @@ def registrar_compra(
                     ),
                 )
 
-                nuevo_precio_minorista = Decimal(prod["precio_minorista"])
-                if datos.actualizar_precios_venta:
-                    nuevo_precio_minorista = _calcular_precio_venta_margen(
-                        costo_real,
-                        Decimal(prod["margen_objetivo_pct"]),
-                        Decimal(prod["alicuota_iva"]),
-                        settings.rounding_multiple,
-                    )
+                evaluacion = evaluar_actualizacion_precio(
+                    costo_neto=costo_real,
+                    alicuota_iva_pct=Decimal(prod["alicuota_iva"]),
+                    precio_minorista_actual=Decimal(prod["precio_minorista"]),
+                    producto_margen_pct=(
+                        Decimal(prod["margen_objetivo_pct"])
+                        if prod["margen_objetivo_pct"] is not None
+                        else None
+                    ),
+                    categoria_margen_pct=Decimal(prod["categoria_margen_default_pct"]),
+                    auto_actualizar_precio=bool(prod["auto_actualizar_precio"]),
+                    actualizar_en_compra=datos.actualizar_precios_venta,
+                    multiplo_redondeo=settings.rounding_multiple,
+                    permitir_baja_auto=settings.auto_price_allow_decrease,
+                )
+                nuevo_precio_minorista = evaluacion.precio_minorista_resultante
+                precios_audit.append(
+                    {
+                        "producto_id": item.producto_id,
+                        "costo_nuevo": str(costo_real),
+                        "margen_aplicado_pct": str(evaluacion.margen_aplicado_pct),
+                        "origen_margen": evaluacion.origen_margen,
+                        "recargo_equivalente_pct": str(evaluacion.recargo_equivalente_pct),
+                        "precio_anterior": str(prod["precio_minorista"]),
+                        "precio_nuevo": str(nuevo_precio_minorista),
+                        "actualizado": evaluacion.actualizado,
+                        "motivo_sin_cambio": evaluacion.motivo_sin_cambio,
+                    }
+                )
 
                 cur.execute(
                     """
@@ -259,6 +270,7 @@ def registrar_compra(
                     "pago_inicial_monto": (
                         str(pago_inicial_q2) if pago_inicial_q2 is not None else None
                     ),
+                    "precios_evaluados": precios_audit,
                 },
                 ip_origen=ip_origen,
             )
@@ -362,7 +374,7 @@ def registrar_lote_desposte(
         cortes_resp: list[dict[str, Any]] = []
         for corte in datos.cortes:
             prod = productos_db[corte.producto_id]
-            precio_sugerido = _calcular_precio_venta_margen(
+            _, precio_sugerido = calcular_precio_venta_margen(
                 costo_kg_limpio,
                 corte.margen_aplicado_pct,
                 Decimal(prod["alicuota_iva"]),

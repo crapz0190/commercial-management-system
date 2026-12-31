@@ -5,16 +5,17 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 TipoUnidad = Literal["unidad", "kg", "litro"]
+OrigenMargen = Literal["producto", "marca", "categoria"]
 ALICUOTAS_IVA_VALIDAS = (Decimal("0.00"), Decimal("10.50"), Decimal("21.00"))
 _CAMPOS_NO_NULABLES_UPDATE = frozenset(
     {
         "nombre",
         "categoria_id",
         "alicuota_iva",
-        "margen_objetivo_pct",
         "precio_minorista",
         "costo_unitario_actual",
         "stock_minimo",
+        "auto_actualizar_precio",
         "aplica_descuento_medio_pago",
         "activo",
     }
@@ -37,11 +38,13 @@ class ProductoBase(BaseModel):
     tipo_unidad: TipoUnidad
     costo_unitario_actual: Decimal = Field(default=Decimal("0.00"), ge=0)
     alicuota_iva: Decimal = Field(default=Decimal("21.00"))
-    margen_objetivo_pct: Decimal = Field(
-        default=Decimal("30.00"),
+    margen_objetivo_pct: Decimal | None = Field(
+        default=None,
         gt=Decimal("-100"),
         lt=Decimal("100"),
+        description="Si es null, hereda el margen_default_pct de su categoría.",
     )
+    auto_actualizar_precio: bool = True
     precio_minorista: Decimal = Field(..., ge=0)
     precio_mayorista: Decimal | None = Field(default=None, ge=0)
     stock_actual: Decimal = Field(default=Decimal("0.000"), ge=0)
@@ -85,7 +88,9 @@ class ProductoUpdate(BaseModel):
         default=None,
         gt=Decimal("-100"),
         lt=Decimal("100"),
+        description="Enviar null para limpiar el override y heredar de la categoría.",
     )
+    auto_actualizar_precio: bool | None = None
     precio_minorista: Decimal | None = Field(default=None, ge=0)
     precio_mayorista: Decimal | None = Field(default=None, ge=0)
     costo_unitario_actual: Decimal | None = Field(default=None, ge=0)
@@ -142,7 +147,12 @@ class ProductoPublicResponse(BaseModel):
 
 class ProductoAdminResponse(ProductoPublicResponse):
     costo_unitario_actual: Decimal
-    margen_objetivo_pct: Decimal
+    margen_objetivo_pct: Decimal | None = None
+    auto_actualizar_precio: bool
+    categoria_margen_default_pct: Decimal
+    margen_efectivo_pct: Decimal
+    origen_margen: OrigenMargen
+    recargo_equivalente_pct: Decimal
 
 
 class _LecturaEscaneoBase(BaseModel):

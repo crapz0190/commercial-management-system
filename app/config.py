@@ -32,6 +32,7 @@ class Settings(BaseSettings):
 
     app_env: AppEnv = "development"
     rounding_multiple: int = Field(default=50, ge=1)
+    auto_price_allow_decrease: bool = False
     balanza_importe_en_centavos: bool = False
     cors_origins: list[str] = Field(default_factory=list)
 

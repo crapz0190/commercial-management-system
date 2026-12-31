@@ -484,6 +484,11 @@ def test_obtener_producto_por_id_contrato_y_visibilidad(monkeypatch) -> None:
         if incluir_costos:
             producto["costo_unitario_actual"] = Decimal("1450.00")
             producto["margen_objetivo_pct"] = Decimal("35.00")
+            producto["auto_actualizar_precio"] = True
+            producto["categoria_margen_default_pct"] = Decimal("30.00")
+            producto["margen_efectivo_pct"] = Decimal("35.00")
+            producto["origen_margen"] = "producto"
+            producto["recargo_equivalente_pct"] = Decimal("53.85")
         return producto
 
     monkeypatch.setattr(productos_service, "obtener_producto", fake_obtener)

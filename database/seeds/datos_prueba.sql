@@ -23,7 +23,8 @@ INSERT INTO categorias (nombre, margen_default_pct) VALUES
     ('Almacén',     35.00),
     ('Lácteos',     28.00),
     ('Verdulería',  40.00),
-    ('Golosinas',   45.00);
+    ('Golosinas',   45.00),
+    ('Famarcia y Perfumería',   35.00);
 
 -- 3. Proveedores
 INSERT INTO proveedores (razon_social, cuit, telefono) VALUES

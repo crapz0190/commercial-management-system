@@ -10371,8 +10371,40 @@
             "title": "Costo Unitario Actual"
           },
           "margen_objetivo_pct": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Margen Objetivo Pct"
+          },
+          "auto_actualizar_precio": {
+            "type": "boolean",
+            "title": "Auto Actualizar Precio"
+          },
+          "categoria_margen_default_pct": {
+            "type": "string",
+            "title": "Categoria Margen Default Pct"
+          },
+          "margen_efectivo_pct": {
+            "type": "string",
+            "title": "Margen Efectivo Pct"
+          },
+          "origen_margen": {
+            "type": "string",
+            "enum": [
+              "producto",
+              "marca",
+              "categoria"
+            ],
+            "title": "Origen Margen"
+          },
+          "recargo_equivalente_pct": {
+            "type": "string",
+            "title": "Recargo Equivalente Pct"
           }
         },
         "type": "object",
@@ -10389,7 +10421,11 @@
           "activo",
           "actualizado_en",
           "costo_unitario_actual",
-          "margen_objetivo_pct"
+          "auto_actualizar_precio",
+          "categoria_margen_default_pct",
+          "margen_efectivo_pct",
+          "origen_margen",
+          "recargo_equivalente_pct"
         ],
         "title": "ProductoAdminResponse"
       },
@@ -10491,10 +10527,18 @@
               },
               {
                 "type": "string"
+              },
+              {
+                "type": "null"
               }
             ],
             "title": "Margen Objetivo Pct",
-            "default": "30.00"
+            "description": "Si es null, hereda el margen_default_pct de su categoría."
+          },
+          "auto_actualizar_precio": {
+            "type": "boolean",
+            "title": "Auto Actualizar Precio",
+            "default": true
           },
           "precio_minorista": {
             "anyOf": [
@@ -10774,7 +10818,19 @@
                 "type": "null"
               }
             ],
-            "title": "Margen Objetivo Pct"
+            "title": "Margen Objetivo Pct",
+            "description": "Enviar null para limpiar el override y heredar de la categoría."
+          },
+          "auto_actualizar_precio": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Actualizar Precio"
           },
           "precio_minorista": {
             "anyOf": [
