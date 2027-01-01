@@ -9,7 +9,13 @@ TipoMovimientoCajaManual = Literal["gasto_operativo", "retiro_dueno"]
 MedioPagoCaja = Literal["efectivo", "transferencia", "debito", "credito_1_cuota", "qr"]
 EstadoMovimientoCaja = Literal["activa", "anulada"]
 EstadoTurnoCaja = Literal["abierta", "cerrada"]
-TipoMovimientoCaja = Literal["gasto_operativo", "retiro_dueno", "cobro_fiado"]
+TipoMovimientoCaja = Literal[
+    "gasto_operativo",
+    "retiro_dueno",
+    "cobro_fiado",
+    "saldo_favor_devolucion",
+]
+
 
 
 class AperturaCajaRequest(BaseModel):
@@ -39,6 +45,7 @@ class TurnoActualResponse(TurnoCajaResponse):
     ventas_efectivo: Decimal
     gastos_y_retiros_efectivo: Decimal
     cobros_fiado_efectivo: Decimal
+    devoluciones_saldo_favor_efectivo: Decimal
     efectivo_esperado: Decimal
 
 
@@ -134,6 +141,7 @@ class ArqueoCierreResponse(BaseModel):
     ventas_efectivo: Decimal
     gastos_y_retiros_efectivo: Decimal
     cobros_fiado_efectivo: Decimal
+    devoluciones_saldo_favor_efectivo: Decimal
     efectivo_esperado: Decimal
     efectivo_declarado_cierre: Decimal
     diferencia: Decimal

@@ -13,7 +13,12 @@ from app.core.exceptions import (
 )
 from app.core.security import registrar_auditoria
 from app.database import get_db_cursor
-from app.schemas.clientes import AbonoClienteCreate, ClienteCreate, ClienteUpdate
+from app.schemas.clientes import (
+    AbonoClienteCreate,
+    ClienteCreate,
+    ClienteUpdate,
+    DevolucionSaldoFavorCreate,
+)
 
 
 def _q2(valor: Decimal) -> Decimal:
@@ -427,3 +432,165 @@ def registrar_abono_cliente(
         if incluir_comisiones:
             respuesta["comision_pct_aplicada"] = comision_pct
         return respuesta
+
+
+def registrar_devolucion_saldo_favor(
+    cliente_id: int,
+    datos: DevolucionSaldoFavorCreate,
+    *,
+    usuario_id: int,
+    es_admin: bool = False,
+    ip_origen: str | None = None,
+) -> dict[str, Any]:
+    """Devuelve saldo a favor al cliente e impacta caja y cuenta corriente de forma atómica."""
+    if not es_admin:
+        raise ForbiddenError(
+            "Solo un Administrador puede registrar devoluciones de saldo a favor.",
+            code="ADMIN_REQUIRED",
+        )
+
+    with get_db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, terminal_id, usuario_id, estado
+            FROM turnos_caja
+            WHERE id = %s
+            FOR SHARE;
+            """,
+            (datos.turno_caja_id,),
+        )
+        turno = cur.fetchone()
+        if not turno:
+            raise NotFoundError(
+                f"Turno de caja id={datos.turno_caja_id} no encontrado.",
+                code="SHIFT_NOT_FOUND",
+            )
+        if turno["estado"] != "abierta":
+            raise BusinessRuleError(
+                "El turno de caja seleccionado se encuentra cerrado.",
+                code="SHIFT_CLOSED",
+            )
+
+        cur.execute(
+            """
+            SELECT medio_pago
+            FROM config_medios_pago
+            WHERE medio_pago = %s
+              AND activo = TRUE
+              AND medio_pago IN ('efectivo', 'transferencia');
+            """,
+            (datos.medio_pago,),
+        )
+        if not cur.fetchone():
+            raise BusinessRuleError(
+                f"Medio de pago inválido o inactivo para devolución: {datos.medio_pago}.",
+                code="INVALID_PAYMENT_METHOD",
+            )
+
+        cur.execute(
+            """
+            SELECT id, nombre, saldo_actual, activo
+            FROM clientes
+            WHERE id = %s
+            FOR UPDATE;
+            """,
+            (cliente_id,),
+        )
+        cli = cur.fetchone()
+        if not cli:
+            raise NotFoundError(
+                f"Cliente id={cliente_id} no encontrado.",
+                code="CLIENT_NOT_FOUND",
+            )
+        if not cli["activo"]:
+            raise BusinessRuleError(
+                "El cliente se encuentra inactivo.",
+                code="CLIENT_INACTIVE",
+            )
+
+        saldo_prev = _q2(Decimal(cli["saldo_actual"]))
+        saldo_favor_disp = -saldo_prev if saldo_prev < 0 else Decimal("0.00")
+        monto = _q2(datos.monto)
+        if monto > saldo_favor_disp:
+            raise BusinessRuleError(
+                f"Saldo a favor insuficiente (disponible: ${saldo_favor_disp}).",
+                code="INSUFFICIENT_STORE_CREDIT",
+            )
+        saldo_nuevo = _q2(saldo_prev + monto)
+        obs = (datos.observacion or f"Devolución saldo a favor ({datos.medio_pago})")[:200]
+
+        cur.execute(
+            "UPDATE clientes SET saldo_actual = %s WHERE id = %s;",
+            (saldo_nuevo, cliente_id),
+        )
+        cur.execute(
+            """
+            INSERT INTO movimientos_cuenta_cliente (
+                cliente_id, venta_id, turno_caja_id, usuario_id,
+                tipo_movimiento, monto, saldo_resultante, observacion
+            ) VALUES (%s, NULL, %s, %s, 'saldo_favor_devolucion', %s, %s, %s)
+            RETURNING id, fecha_hora;
+            """,
+            (cliente_id, datos.turno_caja_id, usuario_id, monto, saldo_nuevo, obs),
+        )
+        mov_cuenta = cur.fetchone()
+        if mov_cuenta is None:
+            raise AppError("No se pudo registrar el movimiento en cuenta corriente.")
+
+        desc_caja = f"Devolución saldo a favor: {cli['nombre']}"
+        if datos.observacion:
+            desc_caja = f"{desc_caja} ({datos.observacion})"
+        desc_caja = desc_caja[:200]
+
+        cur.execute(
+            """
+            INSERT INTO movimientos_caja (
+                turno_caja_id, usuario_id, tipo_movimiento, categoria_gasto,
+                descripcion, medio_pago, monto, estado,
+                comision_pct_aplicada, movimiento_cuenta_id
+            ) VALUES (%s, %s, 'saldo_favor_devolucion', NULL, %s, %s, %s, 'activa', 0.00, %s)
+            RETURNING id;
+            """,
+            (
+                datos.turno_caja_id,
+                usuario_id,
+                desc_caja,
+                datos.medio_pago,
+                monto,
+                mov_cuenta["id"],
+            ),
+        )
+        mov_caja = cur.fetchone()
+        if mov_caja is None:
+            raise AppError("No se pudo registrar el egreso en caja.")
+
+        registrar_auditoria(
+            cur,
+            usuario_id=usuario_id,
+            terminal_id=turno["terminal_id"],
+            accion="REGISTRAR_DEVOLUCION_SALDO_FAVOR",
+            tabla_afectada="movimientos_cuenta_cliente",
+            registro_id=mov_cuenta["id"],
+            detalle={
+                "cliente_id": cliente_id,
+                "medio_pago": datos.medio_pago,
+                "monto": str(monto),
+                "saldo_anterior": str(saldo_prev),
+                "saldo_resultante": str(saldo_nuevo),
+                "movimiento_caja_id": mov_caja["id"],
+            },
+            ip_origen=ip_origen,
+        )
+
+        return {
+            "movimiento_cuenta_id": mov_cuenta["id"],
+            "movimiento_caja_id": mov_caja["id"],
+            "cliente_id": cliente_id,
+            "turno_caja_id": datos.turno_caja_id,
+            "medio_pago": datos.medio_pago,
+            "monto": monto,
+            "saldo_anterior": saldo_prev,
+            "saldo_resultante": saldo_nuevo,
+            "fecha_hora": mov_cuenta["fecha_hora"],
+        }
+
