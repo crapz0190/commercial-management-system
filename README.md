@@ -1,4 +1,4 @@
-# Sistema de Gestión Comercial (Backend API v1.9.0)
+# Sistema de Gestión Comercial (Backend API v1.10.0)
 
 Backend API REST multi-terminal desarrollado con **FastAPI** y **PostgreSQL 15+** para la gestión operativa de un comercio polirubro (almacén, bebidas, carnicería/desposte, verdulería, fiambrería, cuentas corrientes y analítica BI).
 
@@ -82,6 +82,7 @@ Documentación interactiva disponible en `http://127.0.0.1:8000/docs` cuando `AP
 | `DB_CONNECT_TIMEOUT`, `DB_LOCK_TIMEOUT_MS`, `DB_STATEMENT_TIMEOUT_MS` | Timeouts de red y consultas                                                                                                                                           | `5`, `5000`, `15000`                                          |
 | `APP_ENV`                                                             | `development`, `staging` o `production`                                                                                                                               | `development`                                                 |
 | `ROUNDING_MULTIPLE`                                                   | Múltiplo de redondeo comercial al alza                                                                                                                                | `50`                                                          |
+| `AUTO_PRICE_ALLOW_DECREASE`                                           | Permite bajar automáticamente `precio_minorista` al ingresar una compra con menor costo                                                                               | `false`                                                       |
 | `BALANZA_IMPORTE_EN_CENTAVOS`                                         | Interpreta etiquetas prefijo `21` en centavos                                                                                                                         | `false`                                                       |
 | `CORS_ORIGINS`                                                        | Lista JSON de orígenes permitidos (ej. Vite: `["http://localhost:5173"]`; `["*"]` bloqueado en `staging`/`production`). Expone `X-Request-ID` y `X-Idempotent-Replay` | `[]`                                                          |
 | `JWT_SECRET_KEY`, `JWT_ALGORITHM`, `JWT_EXPIRE_MINUTES`               | Firma y vigencia JWT                                                                                                                                                  | clave dev, `HS256`, `30`                                      |
@@ -93,7 +94,7 @@ Documentación interactiva disponible en `http://127.0.0.1:8000/docs` cuando `AP
 - **Balanza EAN-13:** decodifica prefijos `20` (peso) y `21` (importe) validando longitud y dígito verificador módulo 10.
 - **Compras, vencimientos y pagos parciales:** `fecha_vencimiento` opcional (`>= fecha_compra`), `pago_inicial` opcional al registrar la factura y libro mayor `pagos_compra` con baja lógica (`activo`/`anulado`) y `ON DELETE RESTRICT` hacia `compras(id)`. Los estados de pago (`pendiente`, `parcial`, `pagada` o `no_aplica`), `monto_pagado`, `saldo_pendiente` y `esta_vencida` se calculan sobre pagos activos; las operaciones de escritura bloquean con `FOR UPDATE` para impedir sobrepagos (`PAYMENT_EXCEEDS_BALANCE`) y la anulación de compras con pagos activos (`PURCHASE_HAS_ACTIVE_PAYMENTS`). Los endpoints de pagos y resumen requieren rol/vista `admin`.
 - **Seguridad y permisos:** sin fallback de claves en texto plano; el rol `cajero` (y `admin` en `modo_vista="cajero"`) no recibe `costo_unitario_actual`, `margen_objetivo_pct`, `costo_historico` (en detalle de ventas), `comision_bancaria_pct`, `dias_acreditacion` ni el margen en categorías; cambios de clave o bajas incrementan `token_version` para invalidar tokens activos.
-- **Idempotencia en ventas:** `POST /ventas` acepta el header opcional `Idempotency-Key` (8–128 caracteres `[A-Za-z0-9._-]`). Reintentos idénticos devuelven la venta original con `X-Idempotent-Replay: true`; reutilizar la clave con otro payload responde `409 Conflict`. _(Operación: programar periódicamente la limpieza de registros vencidos ejecutando `limpiar_idempotency_keys_expiradas` de `app/services/ventas_service.py` vía `cron` o timer; por defecto retiene 168 horas.)_
+- **Idempotencia en ventas:** `POST /ventas` acepta el header opcional `Idempotency-Key` (8–128 caracteres `[A-Za-z0-9._-]`). Reintentos idénticos devuelven la venta original con `X-Idempotent-Replay: true`; reutilizar la clave con otro payload responde `409 Conflict`. _(Operación: programar periódicamente la limpieza de registros vencidos ejecutando `limpiar_idempotency_keys_expiradas` de `app/services/ventas_service.py` vía `cron` o timer —abriendo y cerrando el pool con `open_pool()` / `close_pool()` al correr fuera de FastAPI—; por defecto retiene 168 horas y procesa lotes de hasta 1000 filas.)_
 - **Observabilidad y errores:** respuestas de error estandarizadas en **RFC 9457** (`application/problem+json`) con header y campo `trace_id` (`X-Request-ID`).
 - **Nota analítica BI:** en `vw_balance_ingresos_vs_egresos`, `resultado_economico` descuenta `egresos_compras` del período como proxy económico en lugar del costo de mercadería vendida (CMV).
 
@@ -131,7 +132,7 @@ uv run mypy app/ tests/ scripts/
 uv run pytest -v
 ```
 
-Los tests de integración en `tests/test_db_integration.py` se ejecutan automáticamente en GitHub Actions (`.github/workflows/ci.yml`, que también verifica la sincronía de `openapi.json` y el `docker build`). Para correrlos en local contra una base de pruebas descartable:
+Los tests de integración en `tests/test_db_integration.py` se ejecutan automáticamente en GitHub Actions (`.github/workflows/ci.yml`, que además ejecuta `scripts/migrate.py` dos veces consecutivas para validar idempotencia y checksums SHA-256, verifica la sincronía de `openapi.json` y el `docker build`). Para correrlos en local contra una base de pruebas descartable:
 
 ```bash
 TEST_DATABASE_URL="postgresql://postgres:<password>@localhost:5432/gestion_comercial_test" uv run pytest -v
