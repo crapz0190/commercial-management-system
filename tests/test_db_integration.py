@@ -679,3 +679,177 @@ def test_migracion_008_categorias_margen_check() -> None:
                 assert cur.fetchone() is not None
         finally:
             conn.rollback()
+
+
+def test_migracion_009_saldo_favor_devolucion(
+    db_ctx: tuple[psycopg.Connection[dict[str, Any]], int, int],
+) -> None:
+    from decimal import Decimal
+
+    conn, user_id, _ = db_ctx
+    with conn.cursor() as cur:
+        # 1. Columna tipo_movimiento ensanchada a VARCHAR(30)
+        cur.execute(
+            """
+            SELECT data_type, character_maximum_length
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'movimientos_caja'
+              AND column_name = 'tipo_movimiento';
+            """
+        )
+        col = cur.fetchone()
+        assert col is not None
+        assert col["data_type"] == "character varying"
+        assert col["character_maximum_length"] == 30
+
+        # 2. Existencia del constraint, del índice único parcial y de la columna BI
+        cur.execute(
+            """
+            SELECT conname
+            FROM pg_constraint
+            WHERE conname = 'chk_mov_caja_devolucion_vinculo'
+              AND conrelid = 'public.movimientos_caja'::regclass;
+            """
+        )
+        assert cur.fetchone() is not None
+
+        cur.execute(
+            """
+            SELECT indexname
+            FROM pg_indexes
+            WHERE schemaname = 'public'
+              AND tablename = 'movimientos_caja'
+              AND indexname = 'uq_mov_caja_devolucion_cuenta';
+            """
+        )
+        assert cur.fetchone() is not None
+
+        cur.execute(
+            """
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'vw_balance_ingresos_vs_egresos'
+              AND column_name = 'devoluciones_saldo_favor';
+            """
+        )
+        assert cur.fetchone() is not None
+
+        # Datos mínimos (se revierten al finalizar por db_ctx)
+        cur.execute(
+            """
+            INSERT INTO turnos_caja (
+                terminal_id, usuario_id, monto_inicial_efectivo, 
+                estado, fecha_cierre, efectivo_declarado_cierre
+            )
+            VALUES ('PC-1', %s, 1000.00, 'cerrada', NOW(), 1000.00)
+            RETURNING id;
+            """,
+            (user_id,),
+        )
+        turno_row = cur.fetchone()
+        assert turno_row is not None
+        turno_id = int(turno_row["id"])
+
+        cur.execute(
+            """
+            INSERT INTO clientes (nombre, saldo_actual)
+            VALUES ('Cliente Test 009', -5000.00)
+            RETURNING id;
+            """
+        )
+        cli_row = cur.fetchone()
+        assert cli_row is not None
+        cliente_id = int(cli_row["id"])
+
+        cur.execute(
+            """
+            INSERT INTO movimientos_cuenta_cliente (
+                cliente_id, venta_id, turno_caja_id, usuario_id,
+                tipo_movimiento, monto, saldo_resultante, observacion
+            ) VALUES (
+                %s, NULL, %s, %s,
+                'saldo_favor_devolucion', 1500.00, -3500.00, 'Test 009'
+            )
+            RETURNING id;
+            """,
+            (cliente_id, turno_id, user_id),
+        )
+        mov_cuenta_row = cur.fetchone()
+        assert mov_cuenta_row is not None
+        mov_cuenta_id = int(mov_cuenta_row["id"])
+
+        # 3. Rechaza saldo_favor_devolucion sin movimiento_cuenta_id
+        with pytest.raises(pg_errors.CheckViolation) as exc_chk, conn.transaction():
+            cur.execute(
+                """
+                INSERT INTO movimientos_caja (
+                    turno_caja_id, usuario_id, tipo_movimiento,
+                    descripcion, medio_pago, monto, movimiento_cuenta_id
+                ) VALUES (
+                    %s, %s, 'saldo_favor_devolucion',
+                    'Sin vínculo', 'efectivo', 1500.00, NULL
+                );
+                """,
+                (turno_id, user_id),
+            )
+        assert exc_chk.value.diag.constraint_name == "chk_mov_caja_devolucion_vinculo"
+
+        # Baseline de la vista antes del alta válida (funciona con o sin datos previos)
+        cur.execute(
+            """
+            SELECT
+                COALESCE(SUM(devoluciones_saldo_favor), 0.00) AS total_dev,
+                COALESCE(SUM(resultado_economico), 0.00) AS total_res,
+                COALESCE(SUM(flujo_caja_neto), 0.00) AS total_flujo
+            FROM vw_balance_ingresos_vs_egresos;
+            """
+        )
+        antes = cur.fetchone()
+        assert antes is not None
+
+        # 4. Alta válida y rechazo de duplicado por uq_mov_caja_devolucion_cuenta
+        cur.execute(
+            """
+            INSERT INTO movimientos_caja (
+                turno_caja_id, usuario_id, tipo_movimiento,
+                descripcion, medio_pago, monto, movimiento_cuenta_id
+            ) VALUES (
+                %s, %s, 'saldo_favor_devolucion',
+                'Devolución válida', 'efectivo', 1500.00, %s
+            );
+            """,
+            (turno_id, user_id, mov_cuenta_id),
+        )
+
+        with pytest.raises(pg_errors.UniqueViolation) as exc_uq, conn.transaction():
+            cur.execute(
+                """
+                INSERT INTO movimientos_caja (
+                    turno_caja_id, usuario_id, tipo_movimiento,
+                    descripcion, medio_pago, monto, movimiento_cuenta_id
+                ) VALUES (
+                    %s, %s, 'saldo_favor_devolucion',
+                    'Duplicado', 'efectivo', 1500.00, %s
+                );
+                """,
+                (turno_id, user_id, mov_cuenta_id),
+            )
+        assert exc_uq.value.diag.constraint_name == "uq_mov_caja_devolucion_cuenta"
+
+        # 5. Impacto contable real en vw_balance_ingresos_vs_egresos
+        cur.execute(
+            """
+            SELECT
+                COALESCE(SUM(devoluciones_saldo_favor), 0.00) AS total_dev,
+                COALESCE(SUM(resultado_economico), 0.00) AS total_res,
+                COALESCE(SUM(flujo_caja_neto), 0.00) AS total_flujo
+            FROM vw_balance_ingresos_vs_egresos;
+            """
+        )
+        despues = cur.fetchone()
+        assert despues is not None
+        assert despues["total_dev"] - antes["total_dev"] == Decimal("1500.00")
+        assert despues["total_res"] == antes["total_res"]
+        assert despues["total_flujo"] - antes["total_flujo"] == Decimal("-1500.00")

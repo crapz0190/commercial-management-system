@@ -91,13 +91,30 @@ def _calcular_resumen_efectivo_turno(
         """,
         (turno_id,),
     )
+    devoluciones_efectivo = _obtener_total(
+        cur,
+        """
+        SELECT COALESCE(SUM(monto), 0) AS total
+        FROM movimientos_caja
+        WHERE turno_caja_id = %s
+          AND estado = 'activa'
+          AND medio_pago = 'efectivo'
+          AND tipo_movimiento = 'saldo_favor_devolucion';
+        """,
+        (turno_id,),
+    )
     efectivo_esperado = _q2(
-        monto_inicial + ventas_efectivo + cobros_fiado_efectivo - egresos_efectivo
+        monto_inicial
+        + ventas_efectivo
+        + cobros_fiado_efectivo
+        - egresos_efectivo
+        - devoluciones_efectivo
     )
     return {
         "ventas_efectivo": ventas_efectivo,
         "gastos_y_retiros_efectivo": egresos_efectivo,
         "cobros_fiado_efectivo": cobros_fiado_efectivo,
+        "devoluciones_saldo_favor_efectivo": devoluciones_efectivo,
         "efectivo_esperado": efectivo_esperado,
     }
 
@@ -341,6 +358,7 @@ def cerrar_turno(
             "ventas_efectivo": resumen["ventas_efectivo"],
             "gastos_y_retiros_efectivo": resumen["gastos_y_retiros_efectivo"],
             "cobros_fiado_efectivo": resumen["cobros_fiado_efectivo"],
+            "devoluciones_saldo_favor_efectivo": resumen["devoluciones_saldo_favor_efectivo"],
             "efectivo_esperado": efectivo_esperado,
             "efectivo_declarado_cierre": declarado,
             "diferencia": diferencia,
@@ -551,7 +569,7 @@ def anular_movimiento_caja(
     usuario_id: int,
     ip_origen: str | None = None,
 ) -> dict[str, Any]:
-    """Anula un movimiento de caja y, si era cobro_fiado vinculado, revierte cuenta corriente."""
+    """Anula un movimiento de caja y revierte cuenta corriente si era cobro o devolución."""
     with get_db_cursor() as cur:
         cur.execute(
             """
@@ -583,7 +601,10 @@ def anular_movimiento_caja(
         turno_estaba_cerrado = bool(turno and turno["estado"] == "cerrada")
 
         reversion_cuenta_id: int | None = None
-        if mov["tipo_movimiento"] == "cobro_fiado" and mov["movimiento_cuenta_id"] is not None:
+        if (
+            mov["tipo_movimiento"] in ("cobro_fiado", "saldo_favor_devolucion")
+            and mov["movimiento_cuenta_id"] is not None
+        ):
             cur.execute(
                 """
                 SELECT id, cliente_id, monto
@@ -602,12 +623,18 @@ def anular_movimiento_caja(
                 cli = cur.fetchone()
                 if cli is not None:
                     monto_rev = _q2(Decimal(mov_cli["monto"]))
-                    nuevo_saldo = _q2(Decimal(cli["saldo_actual"]) + monto_rev)
+                    if mov["tipo_movimiento"] == "cobro_fiado":
+                        nuevo_saldo = _q2(Decimal(cli["saldo_actual"]) + monto_rev)
+                        obs = f"Anulación cobro fiado caja #{movimiento_id}: {motivo}"[:200]
+                    else:
+                        nuevo_saldo = _q2(Decimal(cli["saldo_actual"]) - monto_rev)
+                        obs = (
+                            f"Anulación devolución saldo a favor caja #{movimiento_id}: {motivo}"
+                        )[:200]
                     cur.execute(
                         "UPDATE clientes SET saldo_actual = %s WHERE id = %s;",
                         (nuevo_saldo, cli["id"]),
                     )
-                    obs = f"Anulación cobro fiado caja #{movimiento_id}: {motivo}"[:200]
                     cur.execute(
                         """
                         INSERT INTO movimientos_cuenta_cliente (
@@ -628,6 +655,7 @@ def anular_movimiento_caja(
                     rev_row = cur.fetchone()
                     if rev_row is not None:
                         reversion_cuenta_id = int(rev_row["id"])
+
 
         cur.execute(
             """

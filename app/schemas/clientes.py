@@ -13,6 +13,7 @@ TipoMovimientoCuenta = Literal[
     "uso_saldo_favor",
     "reversion_anulacion",
 ]
+MedioPagoDevolucion = Literal["efectivo", "transferencia"]
 
 
 def _limpiar_opcional(valor: str | None) -> str | None:
@@ -149,3 +150,26 @@ class AbonoClientePublicResponse(BaseModel):
 class AbonoClienteAdminResponse(AbonoClientePublicResponse):
     comision_pct_aplicada: Decimal
 
+
+class DevolucionSaldoFavorCreate(BaseModel):
+    turno_caja_id: int = Field(..., gt=0)
+    medio_pago: MedioPagoDevolucion = "efectivo"
+    monto: Decimal = Field(..., gt=0, max_digits=12, decimal_places=2)
+    observacion: str | None = Field(default=None, max_length=200)
+
+    @field_validator("observacion")
+    @classmethod
+    def normalizar_obs(cls, v: str | None) -> str | None:
+        return _limpiar_opcional(v)
+
+
+class DevolucionSaldoFavorResponse(BaseModel):
+    movimiento_cuenta_id: int
+    movimiento_caja_id: int
+    cliente_id: int
+    turno_caja_id: int
+    medio_pago: MedioPagoDevolucion
+    monto: Decimal
+    saldo_anterior: Decimal
+    saldo_resultante: Decimal
+    fecha_hora: datetime

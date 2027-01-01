@@ -229,7 +229,11 @@ caja_mes AS (
             0.00
         ) AS comisiones_cobros_fiado,
         COALESCE(SUM(monto) FILTER (WHERE tipo_movimiento = 'gasto_operativo'), 0.00) AS gastos_operativos,
-        COALESCE(SUM(monto) FILTER (WHERE tipo_movimiento = 'retiro_dueno'), 0.00) AS retiros_dueno
+        COALESCE(SUM(monto) FILTER (WHERE tipo_movimiento = 'retiro_dueno'), 0.00) AS retiros_dueno,
+        COALESCE(
+            SUM(monto) FILTER (WHERE tipo_movimiento = 'saldo_favor_devolucion'),
+            0.00
+        ) AS devoluciones_saldo_favor
     FROM movimientos_caja
     WHERE estado = 'activa'
     GROUP BY 1
@@ -242,6 +246,7 @@ SELECT
     COALESCE(cp.total_compras, 0.00) AS egresos_compras,
     COALESCE(cj.gastos_operativos, 0.00) AS egresos_gastos_operativos,
     COALESCE(cj.retiros_dueno, 0.00) AS retiros_dueno,
+    COALESCE(cj.devoluciones_saldo_favor, 0.00) AS devoluciones_saldo_favor,
     COALESCE(cj.comisiones_cobros_fiado, 0.00) AS comisiones_cobros_fiado,
     ROUND(
         COALESCE(cc.comisiones_ventas, 0.00) + COALESCE(cj.comisiones_cobros_fiado, 0.00),
@@ -261,6 +266,7 @@ SELECT
             COALESCE(cp.total_compras, 0.00)
             + COALESCE(cj.gastos_operativos, 0.00)
             + COALESCE(cj.retiros_dueno, 0.00)
+            + COALESCE(cj.devoluciones_saldo_favor, 0.00)
             + COALESCE(cc.comisiones_ventas, 0.00)
             + COALESCE(cj.comisiones_cobros_fiado, 0.00)
         ),

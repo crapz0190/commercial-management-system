@@ -18,6 +18,8 @@ from app.schemas.clientes import (
     ClienteListadoResponse,
     ClienteResponse,
     ClienteUpdate,
+    DevolucionSaldoFavorCreate,
+    DevolucionSaldoFavorResponse,
     MovimientosCuentaListadoResponse,
     NivelConfianza,
 )
@@ -98,6 +100,27 @@ def actualizar_cliente(
         ip_origen=request.client.host if request.client else None,
     )
 
+
+@router.post(
+    "/{cliente_id}/devoluciones-saldo-favor",
+    response_model=DevolucionSaldoFavorResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={**ADMIN_RESPONSES, **BAD_REQUEST_RESPONSE, **NOT_FOUND_RESPONSE},
+)
+def registrar_devolucion_saldo_favor(
+    cliente_id: Annotated[int, Path(gt=0)],
+    datos: DevolucionSaldoFavorCreate,
+    request: Request,
+    admin: AdminUser,
+):
+    return clientes_service.registrar_devolucion_saldo_favor(
+        cliente_id,
+        datos,
+        usuario_id=admin["id"],
+        es_admin=True,
+        ip_origen=request.client.host if request.client else None,
+    )
+    
 
 @router.get(
     "/{cliente_id}/movimientos",
