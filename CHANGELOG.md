@@ -6,6 +6,10 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 
 ## [Sin publicar]
 
+---
+
+## [1.10.0] - 2027-01-01
+
 ### Agregado
 
 - **Alcance de promociones por lista y medios de pago (`database/migrations/005_promociones_lista_y_medios.sql`):**
@@ -36,7 +40,9 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 
 - **CI (`.github/workflows/ci.yml`):** reemplazo de los `psql` directos por dos ejecuciones consecutivas de `uv run python scripts/migrate.py` para aplicar el esquema (`schema.sql` + `001`–`008` + `views_analiticas.sql`) y validar idempotencia y checksums SHA-256 en cada corrida, configurando `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` y `DB_PASSWORD` (sin `PGPASSWORD`).
 - **Contrato OpenAPI (`openapi.json`):** regenerado y sincronizado con los nuevos endpoints de compras/pagos parciales y los esquemas de productos y herencia de márgenes.
-- **Documentación (`README.md`, `CHANGELOG.md`):** actualización del listado de migraciones (`001`–`008`), reglas de negocio de pagos parciales y pricing/herencia, endpoints de compras y uso del runner en CI.
+- **Documentación (`README.md`, `CHANGELOG.md`):** actualización del listado de migraciones (`001`–`008`), reglas de negocio de pagos parciales y pricing/herencia, endpoints de compras, uso del runner en CI y nota operativa de `limpiar_idempotency_keys_expiradas` (`open_pool()` / `close_pool()` y lotes de hasta 1000 filas).
+- **Versión de la API:** elevada a `1.10.0` en `app/main.py`, `pyproject.toml`, `uv.lock` y `README.md`.
+- **Variables de entorno (`README.md`):** documentada `AUTO_PRICE_ALLOW_DECREASE` (default `false` en `app/config.py`).
 
 ---
 
