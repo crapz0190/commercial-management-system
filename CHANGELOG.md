@@ -8,6 +8,8 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 
 ### Agregado
 
+- **Alcance de promociones por lista y medios de pago (`database/migrations/005_promociones_lista_y_medios.sql`):**
+  - Columna `promociones.aplica_tipo_precio` (`DEFAULT 'ambos'`) con constraint `chk_promociones_aplica_tipo_precio`, tabla `promocion_medios_pago`, índice `idx_promocion_medios_pago_medio` y backfill idempotente desde `config_medios_pago`.
 - **Vencimientos y libro mayor de pagos parciales en compras (`database/migrations/006_compras_pagos_parciales.sql`):**
   - Columna opcional `compras.fecha_vencimiento` (`DATE`) con constraint `chk_compras_fecha_vencimiento` (`fecha_vencimiento IS NULL OR fecha_vencimiento >= fecha_compra`).
   - Tabla `pagos_compra` con clave foránea `ON DELETE RESTRICT` hacia `compras(id)`, baja lógica (`estado`: `activo`/`anulado`), trazabilidad de anulación (`anulado_por`, `anulado_en`, `motivo_anulacion`) y checks `chk_pagos_compra_medio_pago`, `chk_pagos_compra_monto`, `chk_pagos_compra_estado` y `chk_pagos_compra_estado_anulacion`.
@@ -20,12 +22,21 @@ Todos los cambios relevantes en la arquitectura, base de datos, lógica de negoc
 - **Tests (`tests/test_compras_pagos.py`, `tests/test_db_integration.py`):**
   - 11 tests unitarios y de contrato HTTP que cubren OpenAPI, RBAC (`401`/`403`), validaciones Pydantic, bordes de `_calcular_estado_pago`, ciclo completo de pagos parciales/anulación/bloqueos y filtros SQL de `listar_compras`.
   - 2 tests de integración PostgreSQL para la migración `006`: `test_migracion_006_columnas_constraints_e_indices` y `test_pagos_compra_checks_y_fk_restrict`.
+- **Lógica de pricing y herencia de márgenes por categoría (`database/migrations/007_pricing_herencia_categorias.sql`, `app/services/pricing_service.py`):**
+  - Migración `007` idempotente: `productos.margen_objetivo_pct` pasa a ser nulable (`DEFAULT NULL`) para heredar el margen de su categoría, incorpora `productos.auto_actualizar_precio` (`BOOLEAN NOT NULL DEFAULT TRUE`) y crea el índice parcial `idx_productos_categoria_herencia`. `database/schema.sql` permanece congelado en el baseline v1.3.
+  - Nuevo servicio centralizado `app/services/pricing_service.py` con `calcular_precio_venta_margen`, `redondear_multiplo` y resolución/evaluación de márgenes en cascada.
+  - Actualización de `app/schemas/productos.py` y `app/services/compras_service.py` para exponer los nuevos campos y consultar `categoria_margen_default_pct` mediante `JOIN categorias` con `FOR UPDATE OF p`.
+- **Restricción de rango en categorías (`database/migrations/008_categorias_margen_default_check.sql`):**
+  - Migración `008` idempotente que agrega `chk_categorias_margen_default_rango` (`margen_default_pct > -100 AND margen_default_pct < 100`), alineando `categorias` con el resguardo ya existente en `productos`.
+- **Tests (`tests/test_pricing_service.py`, `tests/test_db_integration.py`):**
+  - Tests unitarios del servicio de pricing y actualización de `tests/test_negocio_unitario.py`, `tests/test_api_contracts.py` y `tests/test_compras_pagos.py` al nuevo contrato.
+  - Nuevos tests de integración PostgreSQL: `test_migracion_007_pricing_herencia_categorias` y `test_migracion_008_categorias_margen_check` (18/18 tests DB en verde).
 
 ### Cambiado
 
-- **Contrato OpenAPI (`openapi.json`):** regenerado y sincronizado con los nuevos endpoints y esquemas de compras y pagos parciales.
-- **CI (`.github/workflows/ci.yml`):** incorporación de `database/migrations/006_compras_pagos_parciales.sql` en el paso de inicialización de PostgreSQL (junto con `005_promociones_lista_y_medios.sql`, ya presente en el workflow).
-- **Documentación (`README.md`, `CHANGELOG.md`):** actualización del listado de migraciones (`001`–`006`), reglas de negocio de pagos parciales y endpoints de compras.
+- **CI (`.github/workflows/ci.yml`):** reemplazo de los `psql` directos por dos ejecuciones consecutivas de `uv run python scripts/migrate.py` para aplicar el esquema (`schema.sql` + `001`–`008` + `views_analiticas.sql`) y validar idempotencia y checksums SHA-256 en cada corrida, configurando `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` y `DB_PASSWORD` (sin `PGPASSWORD`).
+- **Contrato OpenAPI (`openapi.json`):** regenerado y sincronizado con los nuevos endpoints de compras/pagos parciales y los esquemas de productos y herencia de márgenes.
+- **Documentación (`README.md`, `CHANGELOG.md`):** actualización del listado de migraciones (`001`–`008`), reglas de negocio de pagos parciales y pricing/herencia, endpoints de compras y uso del runner en CI.
 
 ---
 

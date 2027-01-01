@@ -23,7 +23,7 @@ Backend API REST multi-terminal desarrollado con **FastAPI** y **PostgreSQL 15+*
 │   └── routers/             # Endpoints HTTP finos agrupados por dominio
 ├── database/
 │   ├── schema.sql           # Esquema base en 3FN
-│   ├── migrations/          # Migraciones incrementales (001_prod_hardening .. 006_compras_pagos_parciales)
+│   ├── migrations/          # Migraciones incrementales (001_prod_hardening .. 008_categorias_margen_default_check)
 │   ├── views_analiticas.sql # 5 vistas BI en hora local America/Argentina/Buenos_Aires
 │   └── seeds/               # datos_prueba.sql (solo desarrollo local)
 ├── scripts/
@@ -56,14 +56,14 @@ El repositorio incluye un runner idempotente (`scripts/migrate.py`) respaldado p
 # Base vacía o aplicación de migraciones pendientes + recreación de vistas BI
 uv run python scripts/migrate.py
 
-# Solo si la base ya tenía schema.sql y 001–006 aplicados manualmente (se ejecuta una única vez)
+# Solo si la base ya tenía schema.sql y 001–008 aplicados manualmente (se ejecuta una única vez)
 uv run python scripts/migrate.py --baseline
 
 # Opcional (solo desarrollo local):
 psql -d gestion_comercial_db -v ON_ERROR_STOP=1 -f database/seeds/datos_prueba.sql
 ```
 
-Orden de archivos gestionado por el runner: `database/schema.sql`, `database/migrations/001_prod_hardening.sql`, `database/migrations/002_idempotency_keys.sql`, `database/migrations/003_listados_indices.sql`, `database/migrations/004_integridad_analitica.sql`, `database/migrations/005_promociones_lista_y_medios.sql`, `database/migrations/006_compras_pagos_parciales.sql` y `database/views_analiticas.sql`.
+Orden de archivos gestionado por el runner: `database/schema.sql`, `database/migrations/001_prod_hardening.sql`, `database/migrations/002_idempotency_keys.sql`, `database/migrations/003_listados_indices.sql`, `database/migrations/004_integridad_analitica.sql`, `database/migrations/005_promociones_lista_y_medios.sql`, `database/migrations/006_compras_pagos_parciales.sql`, `database/migrations/007_pricing_herencia_categorias.sql`, `database/migrations/008_categorias_margen_default_check.sql` y `database/views_analiticas.sql`.
 
 ### Levantar el servidor
 
@@ -88,7 +88,7 @@ Documentación interactiva disponible en `http://127.0.0.1:8000/docs` cuando `AP
 
 ## Reglas de negocio y arquitectura
 
-- **Margen sobre venta (HU-06):** tanto compras generales como desposte calculan el precio sugerido con `(Costo / (1 - m)) * (1 + IVA)` redondeado al alza según `ROUNDING_MULTIPLE`, con resguardo estricto `-100 < m < 100`.
+- **Margen sobre venta (HU-06) y herencia por categoría:** la lógica centralizada en `app/services/pricing_service.py` calcula el precio sugerido con `(Costo / (1 - m)) * (1 + IVA)` redondeado al alza según `ROUNDING_MULTIPLE`, con resguardo estricto `-100 < m < 100` tanto en `productos.margen_objetivo_pct` como en `categorias.margen_default_pct` (CHECK en migración `008`). Los productos con `margen_objetivo_pct = NULL` heredan el margen de su categoría y respetan la bandera `auto_actualizar_precio` (migración `007`).
 - **Promociones y medios de pago:** tarjeta de débito habilitada para promociones; `porcentaje_descuento` inicial en `0.00` (configurable en caliente vía `PATCH /medios-pago/{medio_pago}`) y pagos mixtos prorrateados sobre ítems elegibles.
 - **Balanza EAN-13:** decodifica prefijos `20` (peso) y `21` (importe) validando longitud y dígito verificador módulo 10.
 - **Compras, vencimientos y pagos parciales:** `fecha_vencimiento` opcional (`>= fecha_compra`), `pago_inicial` opcional al registrar la factura y libro mayor `pagos_compra` con baja lógica (`activo`/`anulado`) y `ON DELETE RESTRICT` hacia `compras(id)`. Los estados de pago (`pendiente`, `parcial`, `pagada` o `no_aplica`), `monto_pagado`, `saldo_pendiente` y `esta_vencida` se calculan sobre pagos activos; las operaciones de escritura bloquean con `FOR UPDATE` para impedir sobrepagos (`PAYMENT_EXCEEDS_BALANCE`) y la anulación de compras con pagos activos (`PURCHASE_HAS_ACTIVE_PAYMENTS`). Los endpoints de pagos y resumen requieren rol/vista `admin`.
@@ -145,7 +145,7 @@ docker compose up -d --build
 
 - **Exposición de red:** la API se publica únicamente en `127.0.0.1:8000` y PostgreSQL queda interno en la red de Docker (`5432/tcp` no publicado al host).
 - **Dimensionamiento del pool:** con `--workers 2` y `DB_POOL_MIN_SIZE=2..DB_POOL_MAX_SIZE=10`, la API abre entre **4 y 20 conexiones totales** hacia PostgreSQL 16 (muy por debajo del límite típico `max_connections=100`). Si se escalan workers o réplicas, mantener `workers * DB_POOL_MAX_SIZE <= 80` o interponer un pooler (por ejemplo, PgBouncer).
-- **Migraciones en bases existentes:** los scripts montados en `/docker-entrypoint-initdb.d/` corren solo al inicializar un volumen `postgres_data` vacío; al actualizar una base con datos reales, ejecutar `uv run python scripts/migrate.py` (usando `--baseline` una única vez si `schema.sql` y `001`–`006` se aplicaron previamente de forma manual).
+- **Migraciones en bases existentes:** los scripts montados en `/docker-entrypoint-initdb.d/` corren solo al inicializar un volumen `postgres_data` vacío; al actualizar una base con datos reales, ejecutar `uv run python scripts/migrate.py` (usando `--baseline` una única vez si `schema.sql` y `001`–`008` se aplicaron previamente de forma manual).
 
 ## Documentación y trazabilidad
 
