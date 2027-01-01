@@ -3259,7 +3259,8 @@
                   "enum": [
                     "gasto_operativo",
                     "retiro_dueno",
-                    "cobro_fiado"
+                    "cobro_fiado",
+                    "saldo_favor_devolucion"
                   ],
                   "type": "string"
                 },
@@ -5020,6 +5021,104 @@
         }
       }
     },
+    "/clientes/{cliente_id}/devoluciones-saldo-favor": {
+      "post": {
+        "tags": [
+          "Clientes y Cuenta Corriente"
+        ],
+        "summary": "Registrar Devolucion Saldo Favor",
+        "operationId": "registrar_devolucion_saldo_favor_clientes__cliente_id__devoluciones_saldo_favor_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cliente_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "title": "Cliente Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DevolucionSaldoFavorCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevolucionSaldoFavorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado o token inválido/revocado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permisos insuficientes (requiere rol admin) o usuario inactivo.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Regla de negocio incumplida o parámetro inválido.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso no encontrado.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error de validación del request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/clientes/{cliente_id}/movimientos": {
       "get": {
         "tags": [
@@ -6212,6 +6311,10 @@
             "type": "string",
             "title": "Cobros Fiado Efectivo"
           },
+          "devoluciones_saldo_favor_efectivo": {
+            "type": "string",
+            "title": "Devoluciones Saldo Favor Efectivo"
+          },
           "efectivo_esperado": {
             "type": "string",
             "title": "Efectivo Esperado"
@@ -6246,6 +6349,7 @@
           "ventas_efectivo",
           "gastos_y_retiros_efectivo",
           "cobros_fiado_efectivo",
+          "devoluciones_saldo_favor_efectivo",
           "efectivo_esperado",
           "efectivo_declarado_cierre",
           "diferencia",
@@ -7620,6 +7724,112 @@
         ],
         "title": "DetallePromocionResponse"
       },
+      "DevolucionSaldoFavorCreate": {
+        "properties": {
+          "turno_caja_id": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Turno Caja Id"
+          },
+          "medio_pago": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "transferencia"
+            ],
+            "title": "Medio Pago",
+            "default": "efectivo"
+          },
+          "monto": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Monto"
+          },
+          "observacion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observacion"
+          }
+        },
+        "type": "object",
+        "required": [
+          "turno_caja_id",
+          "monto"
+        ],
+        "title": "DevolucionSaldoFavorCreate"
+      },
+      "DevolucionSaldoFavorResponse": {
+        "properties": {
+          "movimiento_cuenta_id": {
+            "type": "integer",
+            "title": "Movimiento Cuenta Id"
+          },
+          "movimiento_caja_id": {
+            "type": "integer",
+            "title": "Movimiento Caja Id"
+          },
+          "cliente_id": {
+            "type": "integer",
+            "title": "Cliente Id"
+          },
+          "turno_caja_id": {
+            "type": "integer",
+            "title": "Turno Caja Id"
+          },
+          "medio_pago": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "transferencia"
+            ],
+            "title": "Medio Pago"
+          },
+          "monto": {
+            "type": "string",
+            "title": "Monto"
+          },
+          "saldo_anterior": {
+            "type": "string",
+            "title": "Saldo Anterior"
+          },
+          "saldo_resultante": {
+            "type": "string",
+            "title": "Saldo Resultante"
+          },
+          "fecha_hora": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Fecha Hora"
+          }
+        },
+        "type": "object",
+        "required": [
+          "movimiento_cuenta_id",
+          "movimiento_caja_id",
+          "cliente_id",
+          "turno_caja_id",
+          "medio_pago",
+          "monto",
+          "saldo_anterior",
+          "saldo_resultante",
+          "fecha_hora"
+        ],
+        "title": "DevolucionSaldoFavorResponse"
+      },
       "EstadoUsuarioRequest": {
         "properties": {
           "activo": {
@@ -8981,7 +9191,8 @@
             "enum": [
               "gasto_operativo",
               "retiro_dueno",
-              "cobro_fiado"
+              "cobro_fiado",
+              "saldo_favor_devolucion"
             ],
             "title": "Tipo Movimiento"
           },
@@ -9209,7 +9420,8 @@
             "enum": [
               "gasto_operativo",
               "retiro_dueno",
-              "cobro_fiado"
+              "cobro_fiado",
+              "saldo_favor_devolucion"
             ],
             "title": "Tipo Movimiento"
           },
@@ -11691,6 +11903,10 @@
             "type": "string",
             "title": "Cobros Fiado Efectivo"
           },
+          "devoluciones_saldo_favor_efectivo": {
+            "type": "string",
+            "title": "Devoluciones Saldo Favor Efectivo"
+          },
           "efectivo_esperado": {
             "type": "string",
             "title": "Efectivo Esperado"
@@ -11707,6 +11923,7 @@
           "ventas_efectivo",
           "gastos_y_retiros_efectivo",
           "cobros_fiado_efectivo",
+          "devoluciones_saldo_favor_efectivo",
           "efectivo_esperado"
         ],
         "title": "TurnoActualResponse"
