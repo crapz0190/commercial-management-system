@@ -22,14 +22,14 @@ Backend API REST multi-terminal desarrollado con **FastAPI** y **PostgreSQL 15+*
 │   ├── services/            # Lógica de negocio y consultas SQL transaccionales
 │   └── routers/             # Endpoints HTTP finos agrupados por dominio
 ├── database/
-│   ├── schema.sql           # Esquema base en 3FN
-│   ├── migrations/          # Migraciones incrementales (001_prod_hardening .. 008_categorias_margen_default_check)
+│   ├── schema.sql           # Baseline inmutable v1.3 en 3FN (no editar tras aplicarse)
+│   ├── migrations/          # Migraciones incrementales (001_prod_hardening .. 011_validate_chk_compras_ventas_estado_anulacion)
 │   ├── views_analiticas.sql # 5 vistas BI en hora local America/Argentina/Buenos_Aires
 │   └── seeds/               # datos_prueba.sql (solo desarrollo local)
 ├── scripts/
 │   └── migrate.py           # Runner idempotente con tabla schema_migrations y soporte --baseline
 ├── tests/                   # Contratos HTTP, unitarios, seguridad e integración contra PostgreSQL
-├── docs/                    # Relevamiento MVP, backlog ágil y diagrama/arquitectura ER
+├── docs/                    # Relevamiento MVP, backlog ágil, arquitectura ER y schema_snapshot.sql
 ├── .github/workflows/ci.yml # Lint, tipado, sincronía de openapi.json, migraciones, pytest y build Docker
 ├── Dockerfile
 ├── docker-compose.yml
@@ -56,14 +56,16 @@ El repositorio incluye un runner idempotente (`scripts/migrate.py`) respaldado p
 # Base vacía o aplicación de migraciones pendientes + recreación de vistas BI
 uv run python scripts/migrate.py
 
-# Solo si la base ya tenía schema.sql y 001–008 aplicados manualmente (se ejecuta una única vez)
+# Solo si la base ya tenía schema.sql y todas las migraciones actuales (001–011) aplicadas manualmente (una única vez)
 uv run python scripts/migrate.py --baseline
 
 # Opcional (solo desarrollo local):
 psql -d gestion_comercial_db -v ON_ERROR_STOP=1 -f database/seeds/datos_prueba.sql
 ```
 
-Orden de archivos gestionado por el runner: `database/schema.sql`, `database/migrations/001_prod_hardening.sql`, `database/migrations/002_idempotency_keys.sql`, `database/migrations/003_listados_indices.sql`, `database/migrations/004_integridad_analitica.sql`, `database/migrations/005_promociones_lista_y_medios.sql`, `database/migrations/006_compras_pagos_parciales.sql`, `database/migrations/007_pricing_herencia_categorias.sql`, `database/migrations/008_categorias_margen_default_check.sql` y `database/views_analiticas.sql`.
+> **`database/schema.sql` es el baseline inmutable v1.3:** no debe editarse una vez aplicado porque `schema_migrations` valida su `checksum_sha256` (si cambia el hash, `scripts/migrate.py` aborta). Todo cambio posterior se incorpora como una nueva migración incremental en `database/migrations/`. Para consultar el esquema consolidado en un único archivo de solo lectura, ver [`docs/schema_snapshot.sql`](docs/schema_snapshot.sql).
+
+El runner descubre automáticamente `database/migrations/*.sql` en orden lexicográfico (`sorted`). Orden actual: `database/schema.sql` (solo en base vacía), `database/migrations/001_prod_hardening.sql`, `database/migrations/002_idempotency_keys.sql`, `database/migrations/003_listados_indices.sql`, `database/migrations/004_integridad_analitica.sql`, `database/migrations/005_promociones_lista_y_medios.sql`, `database/migrations/006_compras_pagos_parciales.sql`, `database/migrations/007_pricing_herencia_categorias.sql`, `database/migrations/008_categorias_margen_default_check.sql`, `database/migrations/009_saldo_favor_devolucion.sql`, `database/migrations/010_validate_chk_mov_caja_estado_anulacion.sql`, `database/migrations/011_validate_chk_compras_ventas_estado_anulacion.sql` y `database/views_analiticas.sql`.
 
 ### Levantar el servidor
 
@@ -103,7 +105,7 @@ Documentación interactiva disponible en `http://127.0.0.1:8000/docs` cuando `AP
 - **Sistema:** `GET /health/live`, `GET /health/ready` (`GET /health` alias deprecado)
 - **Seguridad:** `POST /auth/login`, `GET /auth/me`, `GET/POST /auth/usuarios`, `PATCH /auth/usuarios/{usuario_id}/estado`, `POST /auth/solicitar-recuperacion`, `GET /auth/solicitudes-pendientes`, `POST /auth/solicitudes/{solicitud_id}/resolver`, `POST /auth/restablecer-clave`
 - **Catálogo y balanza:** `GET/POST /productos`, `GET /productos/{producto_id}`, `GET /productos/escanear/{codigo}`, `PATCH /productos/{producto_id}`, `GET /productos/{producto_id}/historial-precios`, `GET/POST /categorias`, `PATCH /categorias/{categoria_id}`, `GET/POST /proveedores`, `PATCH /proveedores/{proveedor_id}`, `GET /medios-pago`, `PATCH /medios-pago/{medio_pago}` (`medio_pago` es el slug textual `^[A-Za-z0-9_]{2,20}$` devuelto por `GET /medios-pago`, no un ID numérico; se normaliza a minúsculas), `GET/POST /promociones`, `PATCH /promociones/{promocion_id}`, `GET/POST /ajustes-stock`
-- **Clientes y cuenta corriente:** `GET/POST /clientes`, `GET/PATCH /clientes/{cliente_id}`, `GET /clientes/{cliente_id}/movimientos`, `POST /clientes/{cliente_id}/abonos`
+- **Clientes y cuenta corriente:** `GET/POST /clientes`, `GET/PATCH /clientes/{cliente_id}`, `GET /clientes/{cliente_id}/movimientos`, `POST /clientes/{cliente_id}/abonos`, `POST /clientes/{cliente_id}/devoluciones-saldo-favor`
 - **Ventas:** `GET/POST /ventas`, `GET /ventas/{venta_id}`, `POST /ventas/{venta_id}/anular`
 - **Compras y desposte:** `GET/POST /compras` (filtros `estado_pago` y `solo_vencidas`), `GET /compras/resumen-pagos`, `GET /compras/{compra_id}`, `POST /compras/{compra_id}/anular`, `POST /compras/{compra_id}/pagos`, `POST /compras/{compra_id}/pagos/{pago_id}/anular`, `GET/POST /compras/desposte`, `GET /compras/desposte/{lote_id}`
 - **Caja, auditoría y BI:** `GET /caja/turnos`, `GET /caja/turnos/actual`, `POST /caja/turnos/abrir`, `POST /caja/turnos/{turno_id}/cerrar`, `GET/POST /caja/movimientos`, `POST /caja/movimientos/{movimiento_id}/anular`, `GET /auditoria`, `GET /bi/{slug_vista}` (`resumen-financiero`, `top-productos`, `top-productos-30d`, `cuentas-por-cobrar`, `balance-mensual`)
@@ -146,7 +148,7 @@ docker compose up -d --build
 
 - **Exposición de red:** la API se publica únicamente en `127.0.0.1:8000` y PostgreSQL queda interno en la red de Docker (`5432/tcp` no publicado al host).
 - **Dimensionamiento del pool:** con `--workers 2` y `DB_POOL_MIN_SIZE=2..DB_POOL_MAX_SIZE=10`, la API abre entre **4 y 20 conexiones totales** hacia PostgreSQL 16 (muy por debajo del límite típico `max_connections=100`). Si se escalan workers o réplicas, mantener `workers * DB_POOL_MAX_SIZE <= 80` o interponer un pooler (por ejemplo, PgBouncer).
-- **Migraciones en bases existentes:** los scripts montados en `/docker-entrypoint-initdb.d/` corren solo al inicializar un volumen `postgres_data` vacío; al actualizar una base con datos reales, ejecutar `uv run python scripts/migrate.py` (usando `--baseline` una única vez si `schema.sql` y `001`–`008` se aplicaron previamente de forma manual).
+- **Migraciones en bases existentes:** los scripts montados en `/docker-entrypoint-initdb.d/` corren solo al inicializar un volumen `postgres_data` vacío; al actualizar una base con datos reales, ejecutar `uv run python scripts/migrate.py` (usando `--baseline` una única vez si `schema.sql` y todas las migraciones actuales —`001`–`011`— se aplicaron previamente de forma manual).
 
 ## Documentación y trazabilidad
 
