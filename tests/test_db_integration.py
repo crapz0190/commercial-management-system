@@ -853,3 +853,85 @@ def test_migracion_009_saldo_favor_devolucion(
         assert despues["total_dev"] - antes["total_dev"] == Decimal("1500.00")
         assert despues["total_res"] == antes["total_res"]
         assert despues["total_flujo"] - antes["total_flujo"] == Decimal("-1500.00")
+
+
+def test_migracion_010_chk_mov_caja_estado_anulacion(
+    db_ctx: tuple[psycopg.Connection[dict[str, Any]], int, int],
+) -> None:
+    conn, user_id, _ = db_ctx
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT convalidated
+            FROM pg_constraint
+            WHERE conname = 'chk_mov_caja_estado_anulacion'
+              AND conrelid = 'public.movimientos_caja'::regclass;
+            """
+        )
+        row = cur.fetchone()
+        assert row is not None
+        assert row["convalidated"] is True
+
+        cur.execute(
+            """
+            INSERT INTO turnos_caja (
+                terminal_id, usuario_id, monto_inicial_efectivo,
+                estado, fecha_cierre, efectivo_declarado_cierre
+            )
+            VALUES ('PC-1', %s, 1000.00, 'cerrada', NOW(), 1000.00)
+            RETURNING id;
+            """,
+            (user_id,),
+        )
+        turno_row = cur.fetchone()
+        assert turno_row is not None
+        turno_id = int(turno_row["id"])
+
+        # 1. 'activa' con motivo_anulacion -> CheckViolation
+        with pytest.raises(pg_errors.CheckViolation) as exc_activa, conn.transaction():
+            cur.execute(
+                """
+                INSERT INTO movimientos_caja (
+                    turno_caja_id, usuario_id, tipo_movimiento, descripcion,
+                    medio_pago, monto, estado, motivo_anulacion
+                ) VALUES (
+                    %s, %s, 'gasto_operativo', 'Test activa inválida',
+                    'efectivo', 100.00, 'activa', 'no corresponde'
+                );
+                """,
+                (turno_id, user_id),
+            )
+        assert exc_activa.value.diag.constraint_name == "chk_mov_caja_estado_anulacion"
+
+        # 2. 'anulada' sin metadata completa -> CheckViolation
+        with pytest.raises(pg_errors.CheckViolation) as exc_anulada, conn.transaction():
+            cur.execute(
+                """
+                INSERT INTO movimientos_caja (
+                    turno_caja_id, usuario_id, tipo_movimiento, descripcion,
+                    medio_pago, monto, estado
+                ) VALUES (
+                    %s, %s, 'gasto_operativo', 'Test anulada incompleta',
+                    'efectivo', 100.00, 'anulada'
+                );
+                """,
+                (turno_id, user_id),
+            )
+        assert exc_anulada.value.diag.constraint_name == "chk_mov_caja_estado_anulacion"
+
+        # 3. 'anulada' completa -> válida
+        cur.execute(
+            """
+            INSERT INTO movimientos_caja (
+                turno_caja_id, usuario_id, tipo_movimiento, descripcion,
+                medio_pago, monto, estado, anulada_por, anulada_en, motivo_anulacion
+            ) VALUES (
+                %s, %s, 'gasto_operativo', 'Test anulada válida',
+                'efectivo', 100.00, 'anulada', %s, NOW(), 'Error de prueba 010'
+            )
+            RETURNING id;
+            """,
+            (turno_id, user_id, user_id),
+        )
+        assert cur.fetchone() is not None
+

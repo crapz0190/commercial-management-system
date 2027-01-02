@@ -87,9 +87,13 @@ INSERT INTO turnos_caja (terminal_id, usuario_id, monto_inicial_efectivo, estado
 -- Venta 1 (PC-1): Promo 3x Cervezas ($5700, gana promo sobre -15%) + 2kg Asado ($35200 - 15% = $29920)
 INSERT INTO ventas (turno_caja_id, usuario_id, cliente_id, tipo_precio, total_venta) VALUES
     (1, 1, NULL, 'minorista', 35620.00);
-INSERT INTO detalle_ventas (venta_id, producto_id, promocion_id, cantidad, precio_unitario_aplicado, costo_historico, subtotal) VALUES
-    (1, 4, 1,    3.000,  1900.00,  1450.00,  5700.00),
-    (1, 2, NULL, 2.000, 14960.00, 12668.92, 29920.00);
+INSERT INTO detalle_ventas (
+    venta_id, producto_id, promocion_id, cantidad,
+    precio_lista_unitario, precio_unitario_aplicado, descuento_medio_pago,
+    costo_historico, subtotal
+) VALUES
+    (1, 4, 1,    3.000,  2250.00,  1900.00,    0.00,  1450.00,  5700.00),
+    (1, 2, NULL, 2.000, 17600.00, 14960.00, 5280.00, 12668.92, 29920.00);
 INSERT INTO pagos_venta (venta_id, medio_pago, monto, descuento_aplicado) VALUES
     (1, 'efectivo', 35620.00, 5280.00);
 UPDATE productos SET stock_actual = stock_actual - 3 WHERE id = 4;
@@ -98,9 +102,13 @@ UPDATE productos SET stock_actual = stock_actual - 2 WHERE id = 2;
 -- Venta 2 (PC-2): 1kg Nalga ($20450) + 1 Gaseosa ($3000) pagado con Débito (-10% = -$2345)
 INSERT INTO ventas (turno_caja_id, usuario_id, cliente_id, tipo_precio, total_venta) VALUES
     (2, 4, NULL, 'minorista', 21105.00);
-INSERT INTO detalle_ventas (venta_id, producto_id, promocion_id, cantidad, precio_unitario_aplicado, costo_historico, subtotal) VALUES
-    (2, 1, NULL, 1.000, 18405.00, 12668.92, 18405.00),
-    (2, 5, NULL, 1.000,  2700.00,  2100.00,  2700.00);
+INSERT INTO detalle_ventas (
+    venta_id, producto_id, promocion_id, cantidad,
+    precio_lista_unitario, precio_unitario_aplicado, descuento_medio_pago,
+    costo_historico, subtotal
+) VALUES
+    (2, 1, NULL, 1.000, 20450.00, 18405.00, 2045.00, 12668.92, 18405.00),
+    (2, 5, NULL, 1.000,  3000.00,  2700.00,  300.00,  2100.00,  2700.00);
 INSERT INTO pagos_venta (venta_id, medio_pago, monto, descuento_aplicado, referencia_posnet) VALUES
     (2, 'debito', 21105.00, 2345.00, 'LOTE-014-CUPON-882');
 UPDATE productos SET stock_actual = stock_actual - 1 WHERE id = 1;
@@ -109,8 +117,12 @@ UPDATE productos SET stock_actual = stock_actual - 1 WHERE id = 5;
 -- Venta 3 (PC-1): Venta fiada a Carlos Gómez (Cuenta Corriente, sin descuento por medio de pago)
 INSERT INTO ventas (turno_caja_id, usuario_id, cliente_id, tipo_precio, total_venta) VALUES
     (1, 1, 1, 'minorista', 12100.00);
-INSERT INTO detalle_ventas (venta_id, producto_id, promocion_id, cantidad, precio_unitario_aplicado, costo_historico, subtotal) VALUES
-    (3, 3, NULL, 1.000, 12100.00, 12668.92, 12100.00);
+INSERT INTO detalle_ventas (
+    venta_id, producto_id, promocion_id, cantidad,
+    precio_lista_unitario, precio_unitario_aplicado, descuento_medio_pago,
+    costo_historico, subtotal
+) VALUES
+    (3, 3, NULL, 1.000, 12100.00, 12100.00, 0.00, 12668.92, 12100.00);
 INSERT INTO pagos_venta (venta_id, medio_pago, monto, descuento_aplicado) VALUES
     (3, 'cuenta_corriente', 12100.00, 0.00);
 UPDATE productos SET stock_actual = stock_actual - 1 WHERE id = 3;
