@@ -854,6 +854,67 @@ def test_migracion_009_saldo_favor_devolucion(
         assert despues["total_res"] == antes["total_res"]
         assert despues["total_flujo"] - antes["total_flujo"] == Decimal("-1500.00")
 
+        # 6. Rechaza tipo_movimiento fuera del CHECK
+        with pytest.raises(pg_errors.CheckViolation) as exc_tipo, conn.transaction():
+            cur.execute(
+                """
+                INSERT INTO movimientos_caja (
+                    turno_caja_id, usuario_id, tipo_movimiento,
+                    descripcion, medio_pago, monto
+                ) VALUES (
+                    %s, %s, 'tipo_invalido',
+                    'Tipo fuera de check', 'efectivo', 100.00
+                );
+                """,
+                (turno_id, user_id),
+            )
+        assert exc_tipo.value.diag.constraint_name == "movimientos_caja_tipo_movimiento_check"
+
+        # 7. Una devolución anulada no impacta en vw_balance_ingresos_vs_egresos
+        cur.execute(
+            """
+            INSERT INTO movimientos_cuenta_cliente (
+                cliente_id, venta_id, turno_caja_id, usuario_id,
+                tipo_movimiento, monto, saldo_resultante, observacion
+            ) VALUES (
+                %s, NULL, %s, %s,
+                'saldo_favor_devolucion', 500.00, -3000.00, 'Test 009 anulada'
+            )
+            RETURNING id;
+            """,
+            (cliente_id, turno_id, user_id),
+        )
+        mov_cuenta_anulada_row = cur.fetchone()
+        assert mov_cuenta_anulada_row is not None
+        mov_cuenta_anulada_id = int(mov_cuenta_anulada_row["id"])
+
+        cur.execute(
+            """
+            INSERT INTO movimientos_caja (
+                turno_caja_id, usuario_id, tipo_movimiento,
+                descripcion, medio_pago, monto, movimiento_cuenta_id,
+                estado, anulada_por, anulada_en, motivo_anulacion
+            ) VALUES (
+                %s, %s, 'saldo_favor_devolucion',
+                'Devolución anulada', 'efectivo', 500.00, %s,
+                'anulada', %s, NOW(), 'Anulada en test 009'
+            );
+            """,
+            (turno_id, user_id, mov_cuenta_anulada_id, user_id),
+        )
+
+        cur.execute(
+            """
+            SELECT
+                COALESCE(SUM(devoluciones_saldo_favor), 0.00) AS total_dev,
+                COALESCE(SUM(resultado_economico), 0.00) AS total_res,
+                COALESCE(SUM(flujo_caja_neto), 0.00) AS total_flujo
+            FROM vw_balance_ingresos_vs_egresos;
+            """
+        )
+        despues_anulada = cur.fetchone()
+        assert despues_anulada is not None
+        assert despues_anulada == despues
 
 def test_migracion_010_chk_mov_caja_estado_anulacion(
     db_ctx: tuple[psycopg.Connection[dict[str, Any]], int, int],

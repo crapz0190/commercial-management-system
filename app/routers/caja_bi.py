@@ -186,7 +186,7 @@ def anular_movimiento_caja(
     request: Request,
     admin: AdminUser,
 ):
-    """Anula un movimiento de caja y revierte cuenta corriente si era cobro de fiado."""
+    """Anula un movimiento y revierte cuenta corriente (fiado o devolución de saldo a favor)."""
     return caja_bi_service.anular_movimiento_caja(
         movimiento_id,
         datos.motivo,
