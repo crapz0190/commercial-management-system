@@ -996,3 +996,148 @@ def test_migracion_010_chk_mov_caja_estado_anulacion(
         )
         assert cur.fetchone() is not None
 
+
+
+def test_migracion_011_chk_compras_ventas_estado_anulacion(
+    db_ctx: tuple[psycopg.Connection[dict[str, Any]], int, int],
+) -> None:
+    conn, user_id, _ = db_ctx
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT conname, convalidated
+            FROM pg_constraint
+            WHERE conname IN (
+                'chk_compras_estado_anulacion',
+                'chk_ventas_estado_anulacion'
+            )
+              AND connamespace = 'public'::regnamespace;
+            """
+        )
+        validados = {row["conname"]: row["convalidated"] for row in cur.fetchall()}
+        assert validados == {
+            "chk_compras_estado_anulacion": True,
+            "chk_ventas_estado_anulacion": True,
+        }
+
+        cur.execute(
+            """
+            INSERT INTO proveedores (razon_social)
+            VALUES ('Proveedor Test 011')
+            RETURNING id;
+            """
+        )
+        prov_row = cur.fetchone()
+        assert prov_row is not None
+        prov_id = int(prov_row["id"])
+
+        # 1. compras: 'activa' con motivo_anulacion -> CheckViolation
+        with pytest.raises(pg_errors.CheckViolation) as exc_c_act, conn.transaction():
+            cur.execute(
+                """
+                INSERT INTO compras (
+                    proveedor_id, usuario_id, tipo_comprobante, numero_comprobante,
+                    subtotal_neto, total_factura, estado, motivo_anulacion
+                ) VALUES (
+                    %s, %s, 'A', '0011-ACT',
+                    100.00, 100.00, 'activa', 'no corresponde'
+                );
+                """,
+                (prov_id, user_id),
+            )
+        assert exc_c_act.value.diag.constraint_name == "chk_compras_estado_anulacion"
+
+        # 2. compras: 'anulada' sin metadata completa -> CheckViolation
+        with pytest.raises(pg_errors.CheckViolation) as exc_c_anu, conn.transaction():
+            cur.execute(
+                """
+                INSERT INTO compras (
+                    proveedor_id, usuario_id, tipo_comprobante, numero_comprobante,
+                    subtotal_neto, total_factura, estado
+                ) VALUES (
+                    %s, %s, 'A', '0011-ANU',
+                    100.00, 100.00, 'anulada'
+                );
+                """,
+                (prov_id, user_id),
+            )
+        assert exc_c_anu.value.diag.constraint_name == "chk_compras_estado_anulacion"
+
+        # 3. compras: 'anulada' completa -> válida
+        cur.execute(
+            """
+            INSERT INTO compras (
+                proveedor_id, usuario_id, tipo_comprobante, numero_comprobante,
+                subtotal_neto, total_factura, estado,
+                anulada_por, anulada_en, motivo_anulacion
+            ) VALUES (
+                %s, %s, 'A', '0011-OK',
+                100.00, 100.00, 'anulada',
+                %s, NOW(), 'Error de prueba 011'
+            )
+            RETURNING id;
+            """,
+            (prov_id, user_id, user_id),
+        )
+        assert cur.fetchone() is not None
+
+        cur.execute(
+            """
+            INSERT INTO turnos_caja (
+                terminal_id, usuario_id, monto_inicial_efectivo,
+                estado, fecha_cierre, efectivo_declarado_cierre
+            )
+            VALUES ('PC-1', %s, 1000.00, 'cerrada', NOW(), 1000.00)
+            RETURNING id;
+            """,
+            (user_id,),
+        )
+        turno_row = cur.fetchone()
+        assert turno_row is not None
+        turno_id = int(turno_row["id"])
+
+        # 4. ventas: 'completada' con motivo_anulacion -> CheckViolation
+        with pytest.raises(pg_errors.CheckViolation) as exc_v_cmp, conn.transaction():
+            cur.execute(
+                """
+                INSERT INTO ventas (
+                    turno_caja_id, usuario_id, total_venta,
+                    estado, motivo_anulacion
+                ) VALUES (
+                    %s, %s, 100.00,
+                    'completada', 'no corresponde'
+                );
+                """,
+                (turno_id, user_id),
+            )
+        assert exc_v_cmp.value.diag.constraint_name == "chk_ventas_estado_anulacion"
+
+        # 5. ventas: 'anulada' sin metadata completa -> CheckViolation
+        with pytest.raises(pg_errors.CheckViolation) as exc_v_anu, conn.transaction():
+            cur.execute(
+                """
+                INSERT INTO ventas (
+                    turno_caja_id, usuario_id, total_venta, estado
+                ) VALUES (
+                    %s, %s, 100.00, 'anulada'
+                );
+                """,
+                (turno_id, user_id),
+            )
+        assert exc_v_anu.value.diag.constraint_name == "chk_ventas_estado_anulacion"
+
+        # 6. ventas: 'anulada' completa -> válida
+        cur.execute(
+            """
+            INSERT INTO ventas (
+                turno_caja_id, usuario_id, total_venta, estado,
+                anulada_por, anulada_en, motivo_anulacion
+            ) VALUES (
+                %s, %s, 100.00, 'anulada',
+                %s, NOW(), 'Error de prueba 011'
+            )
+            RETURNING id;
+            """,
+            (turno_id, user_id, user_id),
+        )
+        assert cur.fetchone() is not None
